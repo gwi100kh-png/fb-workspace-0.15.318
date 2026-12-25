@@ -1,9 +1,9 @@
 {
   "name": "fb-workspace",
   "productName": "FB Workspace",
-  "version": "0.15.317",
+  "version": "0.15.318",
   "releaseDate": "2026-12-25",
-  "releaseNote": "Проверку безопасности и капчу страница больше не обновляет. Обновление только если форма входа не изменилась.",
+  "releaseNote": "Каждый профиль получает свой отпечаток компьютера: видеокарта, холст, звук и устройства. Локальный IP через WebRTC не отдаётся.",
   "description": "Local isolated browser profiles for macOS",
   "author": "FB Workspace",
   "private": true,

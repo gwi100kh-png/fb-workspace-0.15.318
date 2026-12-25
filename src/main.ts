@@ -2434,7 +2434,8 @@ function secure(wc:WebContents,id:string){
   const profile=config.profiles.find(p=>p.id===id);
   const fp=profile?ensureFingerprint(profile):null;
   const native=nativeChrome(fp?.platform);
-  void wc.executeJavaScript(navigatorSpoofScript(fp||{userAgent:native.userAgent,platform:native.platform,languages:['en-US','en'],timezone:'America/New_York'})).catch(()=>{});
+  const mask=fp||{userAgent:native.userAgent,platform:native.platform,languages:['en-US','en'],timezone:'America/New_York'};
+  void wc.executeJavaScript(navigatorSpoofScript(mask)+'\n'+canvasWebglNoiseScript(mask.platform,id)).catch(()=>{});
  });
  wc.on('login',(event,details,auth,callback)=>{
   if(!auth.isProxy)return;
@@ -2451,7 +2452,7 @@ function secure(wc:WebContents,id:string){
   if(webURL(url)&&disposition!=='new-window'){
    newTab(id,url,disposition!=='background-tab');return {action:'deny'};
   }
-  return webURL(url)?{action:'allow',overrideBrowserWindowOptions:{width:1000,height:760,webPreferences:{images:true,v8CacheOptions:'none',session:wc.session,nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true,preload:undefined}}}:{action:'deny'};});
+  return webURL(url)?{action:'allow',overrideBrowserWindowOptions:{width:1000,height:760,webPreferences:{images:true,v8CacheOptions:'none',session:wc.session,nodeIntegration:false,contextIsolation:false,sandbox:true,webSecurity:true,preload:noisePreloadPath(id)}}}:{action:'deny'};});
  wc.on('context-menu',(_event,params)=>{if(webURL(params.linkURL)){Menu.buildFromTemplate([{label:'Открыть ссылку в новой вкладке',click:()=>{if(!deleting)newTab(id,params.linkURL,false);}}]).popup();}});
  wc.on('did-create-window',popup=>{popups.set(popup,id);secure(popup.webContents,id);popup.on('closed',()=>popups.delete(popup));});
  wc.on('before-input-event',(e,input)=>{if(input.type!=='keyDown'||!(input.meta||input.control))return;const n=Number(input.key);if(n>=1&&n<=9&&config.profiles[n-1]){e.preventDefault();switchTo(config.profiles[n-1].id);}});
@@ -2474,7 +2475,8 @@ function openTab(profileId:string,tab:Tab){
  if(tab.mobile===true)mobileTabs.add(tab.id);
  const ses=session.fromPartition('persist:profile-'+profileId,{cache:false});
  installPermissions(ses);
- const view=new WebContentsView({webPreferences:{images:true,v8CacheOptions:'none',session:ses,nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true,backgroundThrottling:false}});
+ const preload=noisePreloadPath(profileId);
+ const view=new WebContentsView({webPreferences:{images:true,v8CacheOptions:'none',session:ses,nodeIntegration:false,contextIsolation:false,sandbox:true,webSecurity:true,backgroundThrottling:false,preload}});
  const wc=view.webContents;wc.setZoomMode('isolated');
  views.set(tab.id,view);win.contentView.addChildView(view);secure(wc,profileId);
  wc.on('destroyed',()=>{cancelTabSleep(tab.id);if(views.get(tab.id)===view){views.delete(tab.id);if(win&&!win.isDestroyed())win.contentView.removeChildView(view);}emit();});
