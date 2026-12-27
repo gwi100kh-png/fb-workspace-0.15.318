@@ -3,7 +3,7 @@
   "productName": "FB Workspace",
   "version": "0.15.322",
   "releaseDate": "2026-12-27",
-  "releaseNote": "Кнопка мобильной версии снова представляет браузер как iPhone. Обычные вкладки остаются со стандартными параметрами.",
+  "releaseNote": "Восстановлена история версий в окне «О программе». Кнопка телефона работает как в 0.15.321.",
   "description": "Local isolated browser profiles for macOS",
   "author": "FB Workspace",
   "private": true,
