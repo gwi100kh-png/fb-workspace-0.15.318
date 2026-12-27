@@ -1,9 +1,9 @@
 {
   "name": "fb-workspace",
   "productName": "FB Workspace",
-  "version": "0.15.321",
+  "version": "0.15.322",
   "releaseDate": "2026-12-27",
-  "releaseNote": "Язык сайтов по умолчанию — английский (США). Интерфейс FB Workspace остаётся русским. Кнопка телефона переключает Facebook между мобильной и обычной версиями.",
+  "releaseNote": "Кнопка мобильной версии снова представляет браузер как iPhone. Обычные вкладки остаются со стандартными параметрами.",
   "description": "Local isolated browser profiles for macOS",
   "author": "FB Workspace",
   "private": true,
