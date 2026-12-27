@@ -1,9 +1,9 @@
 {
   "name": "fb-workspace",
   "productName": "FB Workspace",
-  "version": "0.15.322",
+  "version": "0.15.323",
   "releaseDate": "2026-12-27",
-  "releaseNote": "Кнопка мобильной версии снова представляет браузер как iPhone. Обычные вкладки остаются со стандартными параметрами.",
+  "releaseNote": "Кнопка «Для fbtool» копирует строку в формате токен|имя профиля UID|UA|cookies|.",
   "description": "Local isolated browser profiles for macOS",
   "author": "FB Workspace",
   "private": true,
