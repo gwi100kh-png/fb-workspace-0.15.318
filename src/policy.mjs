@@ -1,7 +1,7 @@
 import {parseProxy} from './proxy.mjs';
 export const MAX_PROFILES=2000;
 
-// Keep legacy fields on the original stored profile for a reversible test.
+// Preserve older profile files without applying their obsolete browser settings.
 // Never forward them to the editor, a worker, or a new transfer.
 export function withoutBrowserOverrides(profile) {
   const {fingerprint, useFingerprint, fingerprintPreset, fingerprintTimezone,

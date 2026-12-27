@@ -3518,7 +3518,7 @@ function createWindow(){
  const area=screen.getPrimaryDisplay().workArea;
  const offset=farmWorkerBootstrap?36*(farmWorkerBootstrap.id-1):0;
  const coords=farmWorkerBootstrap?{x:Math.min(area.x+offset,area.x+Math.max(0,area.width-880)),y:Math.min(area.y+offset,area.y+Math.max(0,area.height-550))}:{};
- win=new BrowserWindow({...coords,width:1320,height:860,minWidth:640,minHeight:480,title:farmWorkerBootstrap?'FB Workspace · FARM '+farmWorkerBootstrap.id:'FB Workspace · Тест без масок',backgroundColor:'#101827',webPreferences:{preload:join(__dirname,'preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true,backgroundThrottling:false}});
+ win=new BrowserWindow({...coords,width:1320,height:860,minWidth:640,minHeight:480,title:farmWorkerBootstrap?'FB Workspace · FARM '+farmWorkerBootstrap.id:'FB Workspace',backgroundColor:'#101827',webPreferences:{preload:join(__dirname,'preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true,backgroundThrottling:false}});
  if(farmWorkerBootstrap){
   win.webContents.on('page-title-updated',e=>{e.preventDefault();win?.setTitle('FB Workspace · Поток '+farmWorkerBootstrap.id);});
  }

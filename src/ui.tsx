@@ -247,7 +247,7 @@ const visible:Profile[]=filterProfiles(orderedProfiles,query,geo,'all').filter((
  <div className="sidebar-bottom-line" ref={updatesArea}>
  {updatesOpen&&<section className="update-popover" role="dialog" aria-labelledby="update-heading">
   <div className="update-heading"><strong id="update-heading">Обновления</strong><button type="button" className="update-close" aria-label="Закрыть обновления" onClick={()=>{setUpdatesOpen(false);updatesTrigger.current?.focus();}}>×</button></div>
-  <p>Тестовая версия без масок {s?.version||'…'}{s?.buildDate&&<small>Дата сборки: {s.buildDate}</small>}</p>
+  <p>Установлена версия {s?.version||'…'}{s?.buildDate&&<small>Дата сборки: {s.buildDate}</small>}</p>
   <p role="status">{update?(update.message||'Нажми «Проверить обновления».'):'Обновления доступны в основном установленном приложении.'}{update?.status==='downloading'?` ${update.progress}%`:''}</p>
   {update?.status==='downloading'&&<progress value={update.progress} max={100} aria-label="Скачивание обновления"/>}
   {update?.notes&&<div className="update-notes">

@@ -1,9 +1,9 @@
 {
   "name": "fb-workspace",
   "productName": "FB Workspace",
-  "version": "0.15.319",
+  "version": "0.15.320",
   "releaseDate": "2026-12-27",
-  "releaseNote": "Тест без масок. Все профили используют стандартные параметры встроенного браузера. Кнопка телефона меняет только ширину вкладки.",
+  "releaseNote": "Все профили открываются со стандартными параметрами браузера без масок и искусственного шума. Кнопка телефона меняет только ширину вкладки.",
   "description": "Local isolated browser profiles for macOS",
   "author": "FB Workspace",
   "private": true,
