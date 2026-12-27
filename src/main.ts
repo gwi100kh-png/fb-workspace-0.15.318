@@ -1,6 +1,7 @@
 import {WorkTime} from './work-time.mjs';
 import {DesktopUpdates} from './desktop-updates.mjs';
 import {installApplicationMenu} from './application-menu';
+import {facebookHome,facebookViewURL} from './facebook-view.mjs';
 import {desktopWorkerLaunch} from './desktop-worker-launch.mjs';
 import {initializeCrmAccess,assertCrmAccess,fetchDesktopUpdate,reportWorkTime} from './crm-auth';
 import {facebookCookieExport} from './facebook-cookie-export.mjs';
@@ -73,7 +74,9 @@ import {blockFastRequest,isFacebookPost,FAST_CSS,FAST_MEDIA_SCRIPT} from './fast
 import {lookupExit} from './proxy-check';
 let win:BrowserWindow|null=null;
 let studioWin:BrowserWindow|null=null;
-// Apply before the first persistent session is constructed.
+// Chromium reads its default language before ready, including in child processes.
+// The workspace UI uses its own Russian strings and document language.
+app.commandLine.appendSwitch('lang','en-US');
 app.commandLine.appendSwitch('disable-http-cache');
 let cacheCleanupMessage='';
 let creationWarnings:{name:string;reason:string}[]=[];
@@ -857,7 +860,7 @@ let configSaveError='';
 const sessionWork=createWorkLimiter(3);
 const sessionErrors=new Map<string,string>();
 const views=new Map<string,WebContentsView>();
-// A narrow layout only. All tabs keep the browser defaults.
+// Per-tab layout and website preference. No device or user-agent overrides.
 const mobileTabs=new Set<string>();
 const photoTabs=new Set<string>();
 function photoPool(){return new PhotoPool(join(app.getPath('pictures'),'FB Workspace','Photo'),join(farmWorkerBootstrap?.photoRoot||app.getPath('userData'),'photo-cycle.json'));}
@@ -1111,7 +1114,7 @@ function closeProfile(id:string){
 
 }
 const shellURL=pathToFileURL(join(__dirname,'index.html')).href;
-const HOME='https://www.facebook.com/';
+const HOME=facebookHome(false);
 function configSnapshot(){
  for(const p of config.profiles){
   const list=(tabs.get(p.id)||[]).flatMap(t=>{
@@ -2326,7 +2329,10 @@ function openTab(profileId:string,tab:Tab){
  wc.on('did-fail-load',(_e,code,_desc,_url,main)=>{if(main&&code!==-3){errors.set(tab.id,'Не удалось загрузить страницу. Проверь интернет и данные прокси, затем нажми ↻.');emit();}});
  wc.on('render-process-gone',()=>{crashedTabs.add(tab.id);errors.set(tab.id,'Вкладка перестала отвечать. Нажми ↻ для восстановления.');emit();});
  void prepareSession(profileId).then(()=>{
-  if(views.get(tab.id)===view&&!wc.isDestroyed())return wc.loadURL(tab.url);
+  if(views.get(tab.id)===view&&!wc.isDestroyed()){
+   // Older versions saved some narrow Facebook tabs with the desktop address.
+   return wc.loadURL(tab.mobile?facebookViewURL(tab.url,true):tab.url);
+  }
  }).catch(()=>{emit();});
 }
 function recoverCrashedTab(profileId:string,tabId:string){
@@ -2340,6 +2346,46 @@ function recoverCrashedTab(profileId:string,tabId:string){
  const tab=tabs.get(profileId)?.find(item=>item.id===tabId);
  if(tab)openTab(profileId,tab);
  layout();emit();
+}
+// A manual click belongs to the original tab even if session setup takes time.
+const switchingView=new WeakSet<WebContents>();
+async function toggleMobileView(){
+ const profileId=config.active,id=activeTab();
+ if(!profileId||!id)throw Error('Нет активной вкладки.');
+ const tab=tabs.get(profileId)?.find(item=>item.id===id);
+ const wc=views.get(id)?.webContents;
+ if(!tab||!wc||wc.isDestroyed())throw Error('Вкладка не загружена.');
+ if(switchingView.has(wc))return;
+ switchingView.add(wc);
+ try{
+  await prepareSession(profileId);
+  if(current()!==wc||wc.isDestroyed()||config.active!==profileId||activeTab()!==id)return;
+  const on=!mobileTabs.has(id);
+  const source=webURL(wc.getURL())||tab.url;
+  const url=facebookViewURL(source,on);
+  const apply=(enabled:boolean)=>{
+   if(enabled)mobileTabs.add(id);else mobileTabs.delete(id);
+   tab.mobile=enabled;
+   scheduleSave();layout();emit();
+  };
+  apply(on);
+  if(url===source)return;
+  try{
+   await wc.loadURL(url);
+  }catch{
+   if(views.get(id)?.webContents!==wc||wc.isDestroyed())return;
+   if(!errors.has(id))errors.set(id,'Не удалось переключить версию Facebook.');
+   apply(!on);
+   return;
+  }
+  if(views.get(id)?.webContents!==wc||wc.isDestroyed())return;
+  // Follow the server's choice once. Never force a redirect loop.
+  const landed=webURL(wc.getURL());
+  if(landed&&facebookViewURL(landed,on)!==landed){
+   errors.set(id,on?'Facebook вернул обычную версию сайта.':'Facebook вернул мобильную версию сайта.');
+   apply(!on);
+  }
+ }finally{switchingView.delete(wc);}
 }
 function selectTab(id:string){
  if(deleting||!config.active)return;
@@ -3204,7 +3250,7 @@ async function command(action:unknown,value:unknown,farmToken?:object){
   // Persist a recognized Base32 key from the original account row, including imported rows.
   try{const secret=String(data.secret||parseFacebookData(p.accountData||'',{allowInvalidCookies:true}).secret||'');if(secret&&safeStorage.isEncryptionAvailable())twoFaStoreSecret(p.id,secret);}catch{}
   if(data.mobileOnCreate===true){
-   const tab:Tab={id:randomUUID(),url:HOME,title:'Facebook',mobile:true};
+   const tab:Tab={id:randomUUID(),url:facebookHome(true),title:'Facebook',mobile:true};
    tabs.set(p.id,[tab]);selectedTabs.set(p.id,tab.id);mobileTabs.add(tab.id);
   }
   // The profile is already durable. A window error must not cause another
@@ -3222,6 +3268,7 @@ async function command(action:unknown,value:unknown,farmToken?:object){
   if(!text||text.length>60)throw Error('Имя: 1–60 символов.');
   const p=config.profiles.find(p=>p.id===config.active);if(p)p.name=text;save();emit();return;
  }
+ if(action==='mobile-toggle')return toggleMobileView();
  // Navigation recovery must never wait behind an in-flight automation or a
  // stalled session preparation promise. The existing profile session is reused.
  if(['reload','navigate','home','back','forward'].includes(action)){
@@ -3235,12 +3282,13 @@ async function command(action:unknown,value:unknown,farmToken?:object){
    const saved=tabs.get(profileId)?.find(item=>item.id===id)?.url;
    const failed=errors.has(id);
    errors.delete(id);emit();
-   if(failed&&saved&&webURL(saved))void target.loadURL(saved).catch(()=>{});
+   if(failed&&saved&&webURL(saved))void target.loadURL(mobileTabs.has(id)?facebookViewURL(saved,true):saved).catch(()=>{});
    else target.reload();
   }else if(action==='home'){
-   errors.delete(id);emit();void target.loadURL(HOME).catch(()=>{});
+   errors.delete(id);emit();void target.loadURL(facebookHome(mobileTabs.has(id))).catch(()=>{});
   }else if(action==='navigate'){
-   const url=addressURL(text);if(!url)throw Error('Введи адрес http/https или поисковый запрос.');
+   const address=addressURL(text);if(!address)throw Error('Введи адрес http/https или поисковый запрос.');
+   const url=mobileTabs.has(id)?facebookViewURL(address,true):address;
    errors.delete(id);emit();void target.loadURL(url).catch(()=>{});
   }
   return;
@@ -3426,20 +3474,6 @@ async function command(action:unknown,value:unknown,farmToken?:object){
   dialog.showMessageBox(win!,{type:'info',title:'Данные скопированы',message:'Данные доступа скопированы в буфер.',detail:'Буфер очистится через 60 секунд. Не оставляй его открытым.'});
   return;
  }
- if(action==='back'&&wc.navigationHistory.canGoBack())wc.navigationHistory.goBack();
- else if(action==='forward'&&wc.navigationHistory.canGoForward())wc.navigationHistory.goForward();
- else if(action==='reload')wc.reload();
- if(action==='mobile-toggle'){
-  const id=activeTab();if(!id)throw Error('Нет активной вкладки.');
-  const view=views.get(id);if(!view)throw Error('Вкладка не загружена.');
-  const on=!mobileTabs.has(id);
-  if(on)mobileTabs.add(id);else mobileTabs.delete(id);
-  const tab=tabs.get(config.active||'')?.find(t=>t.id===id);if(tab)tab.mobile=on;save();
-  layout();emit();
-  return;
- }
- if(action==='home')await wc.loadURL(HOME).catch(()=>{});
- else if(action==='navigate'){const url=addressURL(text);if(!url)throw Error('Введи адрес http/https или поисковый запрос.');await wc.loadURL(url).catch(()=>{});}
 }
 
 async function fillLoginForm(profileId:string,accountData?:string){

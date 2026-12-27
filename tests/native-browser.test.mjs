@@ -6,7 +6,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {transformSync} from 'esbuild';
-import {MAX_PROFILES, profileFields, validConfig, webURL, withoutBrowserOverrides} from '../src/policy.mjs';
+import {MAX_PROFILES, addressURL, profileFields, validConfig, webURL, withoutBrowserOverrides} from '../src/policy.mjs';
+import {facebookHome,facebookPage,facebookViewURL} from '../src/facebook-view.mjs';
 import {loadProfiles} from '../src/config-recovery.mjs';
 import {configPrivacy} from '../src/config-privacy.mjs';
 import {ConfigWriter} from '../src/config-writer.mjs';
@@ -103,7 +104,16 @@ test('legacy settings are inert for edits, display, workers and transfers withou
  assert.deepEqual(profile,before);
 });
 
-test('both normal and narrow tabs wait for session setup and never attach an identity preload or inject on navigation',async()=>{
+test('English is the default before Chromium starts, the three app windows remain Russian',()=>{
+ const ready=main.indexOf('app.whenReady()');
+ const before=main.slice(0,ready);
+ assert.ok(ready>0);
+ assert.match(before,/app\.commandLine\.appendSwitch\('lang','en-US'\)/);
+ for(const name of ['index.html','studio.html','crm-login.html'])assert.match(read(name),/<html lang="ru">/);
+ assert.match(read('ui.tsx'),/Мобильная версия Facebook/);
+});
+
+test('restored tabs load the right website after session setup with no identity preload or injection',async()=>{
  const session={},views=new Map(),mobileTabs=new Set(),scripts=[],loads=[],popups=new Map();
  let ready;
  const pending=new Promise(resolve=>{ready=resolve;});
@@ -118,7 +128,7 @@ test('both normal and narrow tabs wait for session setup and never attach an ide
    });
   }
  }
- const scope={config:{fast:false},session:{fromPartition:key=>{
+ const scope={facebookViewURL,config:{fast:false},session:{fromPartition:key=>{
   assert.equal(key,'persist:profile-'+id);
   return session;
  }},views,mobileTabs,popups,
@@ -127,11 +137,14 @@ test('both normal and narrow tabs wait for session setup and never attach an ide
  const open=load(section('function secure(', 'function newTab(')+
   section('function openTab(', 'function recoverCrashedTab(')+';return openTab;',scope);
  for(const mobile of [false,true])open(id,{id:String(mobile),mobile,url:'https://example.invalid/'+mobile});
+ open(id,{id:'old-mobile',mobile:true,url:'https://www.facebook.com/groups/123/?x=1#item'});
+ open(id,{id:'old-desktop',url:'https://www.facebook.com/groups/123/'});
  assert.deepEqual(loads,[]);
- assert.deepEqual([...mobileTabs],['true']);
+ assert.deepEqual([...mobileTabs],['true','old-mobile']);
  ready();
  await new Promise(resolve=>setImmediate(resolve));
- assert.deepEqual(loads,['https://example.invalid/false','https://example.invalid/true']);
+ assert.deepEqual(loads,['https://example.invalid/false','https://example.invalid/true',
+  'https://m.facebook.com/groups/123/?x=1#item','https://www.facebook.com/groups/123/']);
  for(const v of views.values()){
   v.webContents.emit('dom-ready');
   v.webContents.emit('dom-ready');
@@ -153,23 +166,90 @@ test('both normal and narrow tabs wait for session setup and never attach an ide
  assert.deepEqual(scripts,[]);
 });
 
-test('phone control changes only the layout of the selected tab without reloading it',()=>{
- const make=()=>({setBounds(b){this.bounds=b;},setVisible:noop,webContents:{setZoomFactor:noop}});
- const a=make(),b=make(),tab={id:'a',url:'https://example.invalid/document'};
- const scope={views:new Map([['a',a],['b',b]]),mobileTabs:new Set(),config:{active:id,pageZoomMode:'normal'},
-  tabs:new Map([[id,[tab]]]),activeTab:()=>tab.id,save:noop,emit:noop,pageViewBounds,interfaceZoomFactor,pageZoomFactor,
+function phoneFixture(url=facebookHome(false),prepareSession=noop){
+ const loads=[],errors=new Map(),tab={id:'a',url},mobileTabs=new Set();
+ let active='a';
+ const make=()=>({setBounds(b){this.bounds=b;},setVisible:noop,webContents:{
+  setZoomFactor:noop,isDestroyed:()=>false,getURL:()=>tab.url,
+  loadURL:async value=>{loads.push(value);tab.url=value;}
+ }});
+ const a=make(),b=make(),views=new Map([['a',a],['b',b]]);
+ const scope={views,mobileTabs,config:{active:id,pageZoomMode:'normal'},crashedTabs:new Set(),
+  webURL,facebookViewURL,facebookHome,addressURL,prepareSession,errors,current:()=>views.get(active)?.webContents,
+  tabs:new Map([[id,[tab]]]),activeTab:()=>active,scheduleSave:noop,emit:noop,pageViewBounds,interfaceZoomFactor,pageZoomFactor,
   win:{isDestroyed:()=>false,getContentSize:()=>[1350,870],webContents:{getZoomFactor:()=>1}},
   chromeHeight:230,measureChrome:noop,measuredGeometry:'',geometryKey:()=>'',editorOpen:false};
- const toggle=load(section('function layout()', 'function secure(')+
-  "return function(action='mobile-toggle'){"+section("if(action==='mobile-toggle')","if(action==='home')")+"}",scope);
- toggle();
+ const command=load(section('function layout()', 'function secure(')+
+  section('const switchingView=', 'function selectTab(')+
+  "return async function(action='mobile-toggle',text=''){"+
+  section("if(action==='mobile-toggle')","const wc=current();if(!wc)")+"}",scope);
+ return {command,loads,errors,a,b,tab,mobileTabs,switchTab:()=>{active='b';}};
+}
+
+test('phone button switches hosts in the current tab and preserves path, query and hash',async()=>{
+ const path='/groups/123/?q=a%26b&n=2#item';
+ const {a,b,tab,loads,command}=phoneFixture('https://www.facebook.com'+path);
+ await command();
  assert.equal(tab.mobile,true);
  assert.deepEqual(a.bounds,{x:603,y:230,width:393,height:640});
  assert.equal(b.bounds.width,1100);
- toggle();
+ await command();
  assert.equal(tab.mobile,false);
  assert.equal(a.bounds.width,1100);
- assert.equal(tab.url,'https://example.invalid/document');
+ assert.deepEqual(loads,['https://m.facebook.com'+path,'https://www.facebook.com'+path]);
+});
+
+test('phone mode stays local to the tab, including Home, address bar and reload after a failure',async()=>{
+ const {command,loads,errors}=phoneFixture('https://m.facebook.com/');
+ await command();
+ assert.deepEqual(loads,[]);
+ await command('home');
+ await command('navigate','https://facebook.com/watch/?v=123');
+ errors.set('a','failed');
+ await command('reload');
+ await command();
+ await command('home');
+ assert.deepEqual(loads,['https://m.facebook.com/','https://m.facebook.com/watch/?v=123',
+  'https://m.facebook.com/watch/?v=123','https://www.facebook.com/watch/?v=123','https://www.facebook.com/']);
+});
+
+test('unrelated sites and special Facebook hosts keep their page, only the width changes',async()=>{
+ for(const url of ['https://example.invalid/document','https://facebook.com.example.invalid/path',
+  'https://business.facebook.com/','https://accountscenter.facebook.com/','https://www.facebook.com:8443/path',
+  'https://example@www.facebook.com/','http://www.facebook.com/','file:///tmp/test','invalid']){
+  assert.equal(facebookPage(url),null);
+  assert.equal(facebookViewURL(url,true),url);
+  assert.equal(facebookViewURL(url,false),url);
+ }
+ const f=phoneFixture('https://example.invalid/document');
+ await f.command();assert.equal(f.a.bounds.width,393);
+ await f.command();assert.equal(f.a.bounds.width,1100);
+ assert.deepEqual(f.loads,[]);
+});
+
+test('pending clicks do not switch a different tab or cause duplicate loads',async()=>{
+ let start;
+ const ready=new Promise(resolve=>{start=resolve;});
+ const f=phoneFixture(facebookHome(false),()=>ready);
+ const pending=f.command();
+ f.switchTab();start();await pending;
+ assert.deepEqual(f.loads,[]);assert.equal(f.mobileTabs.size,0);
+ const other=phoneFixture();
+ await Promise.all([other.command(),other.command()]);
+ assert.deepEqual(other.loads,[facebookHome(true)]);
+});
+
+test('failed or redirected switch restores the desktop button and does not retry',async()=>{
+ for(const failure of [false,true]){
+  const f=phoneFixture();
+  f.a.webContents.loadURL=async value=>{f.loads.push(value);if(failure)throw Error('offline');};
+  await f.command();
+  assert.equal(f.tab.mobile,false);
+  assert.equal(f.mobileTabs.size,0);
+  assert.equal(f.a.bounds.width,1100);
+  assert.match(f.errors.get('a'),/Facebook/);
+  assert.deepEqual(f.loads,[facebookHome(true)]);
+ }
 });
 
 test('no global identity override, emulation, manual request headers or preset UI',()=>{

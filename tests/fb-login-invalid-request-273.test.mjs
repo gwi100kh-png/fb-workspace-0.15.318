@@ -30,5 +30,5 @@ test('FARM Login FB recovers in its own tab with the toolbar home URL and resets
  assert.match(branch,/loginAttempts=0;loginLastAttemptAt=0/);
  assert.match(branch,/codeSubmittedAt=0/);
  assert.match(branch,/continue;/);
- assert.match(source,/if\(action==='home'\)await wc\.loadURL\(HOME\)/);
+ assert.match(source,/if\(action==='home'\)\{\s*errors\.delete\(id\);emit\(\);void target\.loadURL\(facebookHome\(mobileTabs\.has\(id\)\)\)/);
 });
