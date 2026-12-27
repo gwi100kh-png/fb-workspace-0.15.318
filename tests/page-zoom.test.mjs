@@ -38,7 +38,7 @@ test('shell and all pages scale together; native view waits for header measureme
  const views=new Map([['a',make('a')],['b',make('b')]]),config={pageZoomMode:'large'};
  const js=transformSync(source.slice(source.indexOf('let chromeHeight=300;'),source.indexOf('function secure(')),{loader:'ts'}).code;
  const win={isDestroyed:()=>false,getContentSize:()=>size,webContents:{getZoomFactor:()=>shellZoom,setZoomFactor:z=>{shellZoom=z;},executeJavaScript:async()=>headerHeight}};
- const layout=new Function('win','views','mobileTabs','activeTab','applyMobile','editorOpen','config','pageZoomFactor','interfaceZoomFactor','pageViewBounds',js+';return layout;')(win,views,new Set(),()=> 'a',()=>{},false,config,pageZoomFactor,interfaceZoomFactor,pageViewBounds);
+ const layout=new Function('win','views','mobileTabs','activeTab','editorOpen','config','pageZoomFactor','interfaceZoomFactor','pageViewBounds',js+';return layout;')(win,views,new Set(),()=> 'a',false,config,pageZoomFactor,interfaceZoomFactor,pageViewBounds);
  layout();assert.equal(shellZoom,1.3);assert.ok(visible.every(c=>!c[1]));
  await new Promise(r=>setImmediate(r));
  assert.deepEqual(bounds.at(-1),{x:325,y:260,width:995,height:600});
@@ -54,9 +54,9 @@ test('shell and all pages scale together; native view waits for header measureme
 });
 test('mode change persists but is blocked during every automation type',()=>{
  const part=source.slice(source.indexOf(" if(action==='page-zoom')"),source.indexOf(" if(action==='editor-open')"));
- const execute=new Function('action','text','setupRunner','geoRunner','nameJobs','config','save','layout','emit','fpRunner','proRunner','bmRunner',part);
+ const execute=new Function('action','text','setupRunner','geoRunner','nameJobs','config','save','layout','emit','fpRunner','proRunner','bmRunner','fbLoginJob','outlookJob','twoFaJob',part);
  const config={},setup={snapshot:()=>({running:false})},geo={jobs:new Map()},names=new Map();let saved=0,laidOut=0;const fp={running:()=>false},pro={running:()=>false};
- const run=mode=>execute('page-zoom',mode,setup,geo,names,config,()=>saved++,()=>laidOut++,()=>{},fp,pro,{running:()=>false});
+ const run=mode=>execute('page-zoom',mode,setup,geo,names,config,()=>saved++,()=>laidOut++,()=>{},fp,pro,{running:()=>false},null,null,null);
  run('large');assert.equal(config.pageZoomMode,'large');assert.equal(saved,1);assert.equal(laidOut,1);
  setup.snapshot=()=>({running:true});assert.throws(()=>run('normal'));
  setup.snapshot=()=>({running:false});geo.jobs.set('g',{});assert.throws(()=>run('normal'));

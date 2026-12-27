@@ -3,7 +3,7 @@
   "productName": "FB Workspace",
   "version": "0.15.319",
   "releaseDate": "2026-12-27",
-  "releaseNote": "Меню приложения вынесено в отдельный модуль. История версий в окне «О программе».",
+  "releaseNote": "Тест без масок. Все профили используют стандартные параметры встроенного браузера. Кнопка телефона меняет только ширину вкладки.",
   "description": "Local isolated browser profiles for macOS",
   "author": "FB Workspace",
   "private": true,

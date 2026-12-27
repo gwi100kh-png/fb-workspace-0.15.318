@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {validConfig,MAX_PROFILES} from './policy.mjs';
+import {validConfig,MAX_PROFILES,withoutBrowserOverrides} from './policy.mjs';
 
 export const MAX_TRANSFER_BYTES=64*1024*1024;
 const failure=()=>Error('Некорректный файл переноса профилей.');
@@ -16,7 +16,7 @@ export function cookieDetails(c){
  return out;
 }
 export function exportEntry(profile,cookies,decrypt){
- const p=structuredClone(profile);
+ const p=structuredClone(withoutBrowserOverrides(profile));
  delete p.proxyPresetId;delete p.proxyCheck;
  if(p.proxy){p.proxy={server:p.proxy.server,username:p.proxy.username,password:p.proxy.passwordEncrypted?decrypt(p.proxy.passwordEncrypted):''};}
  cookies.forEach(cookieDetails); // Never silently drop unsupported cookies.
@@ -29,7 +29,7 @@ export function parseTransfer(text,encrypt,existingCount=0){
  return data.profiles.map(entry=>{
   if(!entry||!entry.profile||!Array.isArray(entry.cookies)||entry.cookies.length>30000)throw failure();
   const source=entry.profile,p={};
-  for(const key of ['name','geo','gender','note','group','color','fingerprint','useFingerprint','login','password','accountData','createdAt'])if(source[key]!==undefined)p[key]=source[key];
+  for(const key of ['name','geo','gender','note','group','color','login','password','accountData','createdAt'])if(source[key]!==undefined)p[key]=source[key];
   for(const key of ['login','password','accountData'])if(p[key]!==undefined&&(typeof p[key]!=='string'||p[key].length>1000000))throw failure();
   p.id=randomUUID();
   if(source.proxy){

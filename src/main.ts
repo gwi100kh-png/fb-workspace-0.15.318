@@ -66,13 +66,11 @@ import {decodeSecret} from './totp.mjs';
 import {parseFacebookData} from './facebook-data.mjs';
 import {facebookLoginProbeScript,facebookLoginClickScript,facebookLoginChooseAppScript,facebookLoginAppSelectedScript,facebookLoginAppPointScript,facebookLoginAppRowPointScript,facebookLoginContinuePointScript,facebookLoginAppDiagnosticScript,facebookLoginModalContinueClickScript,facebookLoginCodeScript} from './facebook-login-flow.mjs';
 import {mobileLoginProbeScript,mobileLoginClickScript,mobileLoginFillScript,mobileLoginPointScript,mobileLoginBoxesScript} from './mobile-login-flow.mjs';
-import {parseLinkList,addressURL,webURL,validConfig,profileFields,MAX_PROFILES} from './policy.mjs';
+import {parseLinkList,addressURL,webURL,validConfig,profileFields,withoutBrowserOverrides,MAX_PROFILES} from './policy.mjs';
 import {parseProxy,parseProxyLine,proxyOptions,proxyAuthMatches} from './proxy.mjs';
-import type {Profile,State,ProxySettings,ProxyCheck,Fingerprint} from './types';
+import type {Profile,State,ProxySettings,ProxyCheck} from './types';
 import {blockFastRequest,isFacebookPost,FAST_CSS,FAST_MEDIA_SCRIPT} from './fast.mjs';
 import {lookupExit} from './proxy-check';
-import {buildFingerprint,getDefaultPreset,clientHintHeaders,navigatorSpoofScript,nativeChrome} from './fingerprint.mjs';
-import {canvasWebglNoiseScript} from './canvas-noise.mjs';
 let win:BrowserWindow|null=null;
 let studioWin:BrowserWindow|null=null;
 // Apply before the first persistent session is constructed.
@@ -549,7 +547,7 @@ async function mergeCompletedFarmWorker(worker:WorkerInfo,runId:string){
  for(const entry of result.profiles){
   const parentProfile=config.profiles.find(p=>p.id===entry.profileId);
   if(!parentProfile||!entry.profile)continue;
-  for(const key of ['name','geo','lastFanPageName','accountData','note','group','gender','color','proxy','fingerprint'] as const){
+  for(const key of ['name','geo','lastFanPageName','accountData','note','group','gender','color','proxy'] as const){
    if(Object.prototype.hasOwnProperty.call(entry.profile,key)) (parentProfile as any)[key]=(entry.profile as any)[key];
   }
   if(entry.profile.twoFactorSecretEncrypted){
@@ -762,7 +760,7 @@ async function launchFarmWorkers(raw:any){
     const backup=join(mainDataDirectory,'session-backups',profileId+'.bin');
     if(existsSync(backup))cpSync(backup,join(root,'session-backups',profileId+'.bin'));
    }
-   const profiles=config.profiles.filter(p=>chunk.includes(p.id)).map(p=>structuredClone(p));
+   const profiles=config.profiles.filter(p=>chunk.includes(p.id)).map(p=>structuredClone(withoutBrowserOverrides(p)));
    const data={version:1,profiles,active:chunk[0],fast:config.fast,pageZoomMode:config.pageZoomMode,sleepEnabled:true,sleepMinutes:5,savedProxies:structuredClone(config.savedProxies||[])};
    safeFileWrite(join(root,'profiles.json'),privacy.encode(data));
    const bootstrap={id,root,runId,photoRoot:mainDataDirectory,plan:{ids:chunk,actions:raw.actions,country:raw.country,cityGroups:raw.cityGroups,countryGroups:raw.countryGroups}};
@@ -859,25 +857,10 @@ let configSaveError='';
 const sessionWork=createWorkLimiter(3);
 const sessionErrors=new Map<string,string>();
 const views=new Map<string,WebContentsView>();
+// A narrow layout only. All tabs keep the browser defaults.
 const mobileTabs=new Set<string>();
 const photoTabs=new Set<string>();
 function photoPool(){return new PhotoPool(join(app.getPath('pictures'),'FB Workspace','Photo'),join(farmWorkerBootstrap?.photoRoot||app.getPath('userData'),'photo-cycle.json'));}
-const IPHONE_UA='Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
-function isMobileContents(webContentsId?:number){
- if(!webContentsId)return false;
- for(const [tabId,view] of views)if(mobileTabs.has(tabId)&&view.webContents.id===webContentsId)return true;
- return false;
-}
-// Mobile pages use the existing mobile UA and narrow view bounds. Do not
-// attach the debugger or change native device metrics during view startup/layout.
-async function applyMobile(wc:WebContents,on:boolean){
- if(wc.isDestroyed())return;
- wc.setUserAgent(on?IPHONE_UA:wc.session.getUserAgent());
-}
-function injectIphone(wc:WebContents){
- const script=`(()=>{try{const ua=${JSON.stringify(IPHONE_UA)};const define=(o,p,v)=>{try{Object.defineProperty(o,p,{get:()=>v,configurable:true});}catch(e){}};define(Navigator.prototype,'userAgent',ua);define(navigator,'userAgent',ua);define(Navigator.prototype,'platform','iPhone');define(navigator,'platform','iPhone');define(Navigator.prototype,'maxTouchPoints',5);define(navigator,'maxTouchPoints',5);}catch(e){}})();`;
- void wc.executeJavaScript(script).catch(()=>{});
-}
 const errors=new Map<string,string>();
 const crashedTabs=new Set<string>();
 const popups=new Map<BrowserWindow,string>();
@@ -1052,14 +1035,6 @@ function migrateProxyNames(){
  }
  config.savedProxies=list;
 }
-function ensureFingerprint(profile:Profile):Fingerprint|null{
- if(!profile.useFingerprint)return null;
- if(profile.fingerprint&&profile.fingerprint.userAgent)return profile.fingerprint;
- const fp=buildFingerprint(getDefaultPreset().id);
- profile.fingerprint=fp;
- return fp;
-}
-
 function prepareSession(id:string){
  let ready=proxyReady.get(id);if(ready)return ready;
  const ses=session.fromPartition('persist:profile-'+id,{cache:false});
@@ -1082,43 +1057,23 @@ function prepareSession(id:string){
    const socksPassword=proxy?.server.startsWith('socks5://')&&proxy.passwordEncrypted?safeStorage.decryptString(Buffer.from(proxy.passwordEncrypted,'base64')):'';
    await ses.setProxy(await socksBridges.options(id,proxy,socksPassword) as Electron.ProxyConfig);
 
-   const fp=ensureFingerprint(profile);
-   const native=nativeChrome(fp?.platform);
-   const ua=fp?.userAgent||native.userAgent;
-   ses.setUserAgent(ua);
-   const hintHeaders=fp?clientHintHeaders(fp):{'sec-ch-ua':native.secChUa,'sec-ch-ua-mobile':native.secChUaMobile,'sec-ch-ua-platform':native.secChUaPlatform,'sec-ch-ua-full-version-list':native.secChUaFullVersionList};
-   ses.webRequest.onBeforeSendHeaders((details,callback)=>{
-    const headers={...details.requestHeaders};
-    if(isMobileContents(details.webContentsId)){
-     headers['User-Agent']=IPHONE_UA;
-     headers['sec-ch-ua-mobile']='?1';
-     headers['sec-ch-ua-platform']='"iOS"';
-    }else{
-     for(const [k,v] of Object.entries(hintHeaders))headers[k]=v;
-     headers['User-Agent']=ua;
-    }
-    callback({requestHeaders:headers});
-   });
-
-   // Block WebRTC / media / geolocation to prevent real IP and device leaks.
-   try{ses.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');}catch{}
+   // Chromium owns request headers, browser identity and WebRTC.
    installPermissions(ses);
 
    blocked.delete(id);networkErrors.delete(id);
-  }catch{networkErrors.set(id,'Не удалось применить прокси или маску браузера. Проверь настройки и сохрани профиль ещё раз.');throw Error('Не удалось применить прокси.');}
+  }catch{networkErrors.set(id,'Не удалось применить прокси. Проверь настройки и сохрани профиль ещё раз.');throw Error('Не удалось применить прокси.');}
  });
  proxyReady.set(id,ready);
  void ready.catch(()=>{if(proxyReady.get(id)===ready)proxyReady.delete(id);});
  return ready;
 }
 async function changeProfile(profile:Profile,fields:ReturnType<typeof profileFields>|Profile,proxy:ProxySettings|undefined){
- const fingerprintChanged=JSON.stringify(fields.fingerprint||null)!==JSON.stringify(profile.fingerprint||null);
- const changed=JSON.stringify(proxy)!==JSON.stringify(profile.proxy)||blocked.has(profile.id)||fingerprintChanged;
+ const changed=JSON.stringify(proxy)!==JSON.stringify(profile.proxy)||blocked.has(profile.id);
  if(!changed){Object.assign(profile,fields);delete profile.color;save();emit();return;}
  deleting=true;emit();
  try{
  if(win&&(profileViews(profile.id).length||[...popups.values()].includes(profile.id))){
-  const result=await dialog.showMessageBox(win,{type:'question',title:'Изменить подключение?',message:'Перезагрузить вкладки этого профиля?',detail:'Подключение или маска браузера будут изменены. Несохранённые формы и черновики могут потеряться. Cookies и вход сохраняются; сайт может запросить повторную проверку.',buttons:['Отмена','Применить'],defaultId:0,cancelId:0});
+  const result=await dialog.showMessageBox(win,{type:'question',title:'Изменить подключение?',message:'Перезагрузить вкладки этого профиля?',detail:'Изменится подключение. Несохранённые формы и черновики могут потеряться. Cookies и вход сохраняются; сайт может запросить повторную проверку.',buttons:['Отмена','Применить'],defaultId:0,cancelId:0});
   if(result.response!==1)throw Error('Изменение подключения отменено.');
  }
   resetProxyCheck(profile.id);blocked.add(profile.id);closeProfile(profile.id);
@@ -1620,11 +1575,10 @@ async function fbLoginMobileStart(accountData?:string){
  let tab=tabId?tabs.get(profileId)?.find(t=>t.id===tabId):undefined;
  let view=tabId?views.get(tabId):undefined;
  if(!tabId||!view)throw Error('Не удалось создать вкладку Facebook.');
- // Ensure mobile mode
+ // Keep the compact layout without emulating a device.
  if(!mobileTabs.has(tabId)){
   mobileTabs.add(tabId);
   if(tab)tab.mobile=true;
-  await applyMobile(view.webContents,true);
   layout();emit();
   let url=view.webContents.getURL()||HOME;
   try{const u=new URL(url);if(u.hostname==='m.facebook.com'){u.hostname='www.facebook.com';url=u.toString();}}catch{}
@@ -1773,13 +1727,12 @@ async function fbLoginMobileStart(accountData?:string){
      if(mobileTabs.has(tabId)){
       mobileTabs.delete(tabId);
       if(tab)tab.mobile=false;
-      await applyMobile(wc,false);
       layout();emit();
       let url=wc.getURL()||HOME;
       try{const u=new URL(url);if(u.hostname==='m.facebook.com'){u.hostname='www.facebook.com';url=u.toString();}}catch{}
       await wc.loadURL(url).catch(()=>{});
      }
-     fbLoginSet(job,'done','Успешный вход. Мобильный режим выключен.');
+     fbLoginSet(job,'done','Успешный вход. Вкладка снова на всю ширину.');
      job.running=false;
      break;
     }
@@ -2273,7 +2226,7 @@ async function outlookStart(accountData?:string,farmToken?:object){
  })();
 }
 function profileForDisplay(p:StoredProfile):Profile{
- const {login,password,accountData,twoFactorSecretEncrypted,proxy,...summary}=p;
+ const {login,password,accountData,twoFactorSecretEncrypted,proxy,...summary}=withoutBrowserOverrides(p);
  return {...summary,...(p.id===config.active?{accountData}:{}),proxyCheck:proxyChecks.get(p.id),
   proxy:proxy?{server:proxy.server,username:proxy.username,hasPassword:!!proxy.passwordEncrypted}:undefined};
 }
@@ -2317,26 +2270,10 @@ function layout(){
   if(editorOpen)v.setBounds({x:0,y:0,width:0,height:0});
  }
 }
-function noisePreloadPath(profileId:string){
- const profile=config.profiles.find(p=>p.id===profileId);
- const fp=profile?ensureFingerprint(profile):null;
- const native=nativeChrome(fp?.platform);
- const dir=join(app.getPath('userData'),'noise');
- mkdirSync(dir,{recursive:true});
- const file=join(dir,profileId+'.cjs');
- const mask=fp||{userAgent:native.userAgent,platform:native.platform,languages:['en-US','en'] as string[],timezone:'America/New_York'};
- writeFileSync(file,navigatorSpoofScript(mask)+'\n'+canvasWebglNoiseScript(mask.platform,profileId)+'\n');
- return file;
-}
 function secure(wc:WebContents,id:string){
  wc.on('did-navigate-in-page',()=>{if(config.fast)void wc.executeJavaScript('window.__fwFastRefresh?.()').catch(()=>{});});
  wc.on('dom-ready',()=>{
   if(config.fast&&![...photoTabs].some(tabId=>views.get(tabId)?.webContents===wc)){void wc.insertCSS(FAST_CSS).catch(()=>{});void wc.executeJavaScript(FAST_MEDIA_SCRIPT).catch(()=>{});}
-  const profile=config.profiles.find(p=>p.id===id);
-  const fp=profile?ensureFingerprint(profile):null;
-  const native=nativeChrome(fp?.platform);
-  const mask=fp||{userAgent:native.userAgent,platform:native.platform,languages:['en-US','en'],timezone:'America/New_York'};
-  void wc.executeJavaScript(navigatorSpoofScript(mask)+'\n'+canvasWebglNoiseScript(mask.platform,id)).catch(()=>{});
  });
  wc.on('login',(event,details,auth,callback)=>{
   if(!auth.isProxy)return;
@@ -2353,7 +2290,7 @@ function secure(wc:WebContents,id:string){
   if(webURL(url)&&disposition!=='new-window'){
    newTab(id,url,disposition!=='background-tab');return {action:'deny'};
   }
-  return webURL(url)?{action:'allow',overrideBrowserWindowOptions:{width:1000,height:760,webPreferences:{images:true,v8CacheOptions:'none',session:wc.session,nodeIntegration:false,contextIsolation:false,sandbox:true,webSecurity:true,preload:noisePreloadPath(id)}}}:{action:'deny'};});
+  return webURL(url)?{action:'allow',overrideBrowserWindowOptions:{width:1000,height:760,webPreferences:{images:true,v8CacheOptions:'none',session:wc.session,nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true}}}:{action:'deny'};});
  wc.on('context-menu',(_event,params)=>{if(webURL(params.linkURL)){Menu.buildFromTemplate([{label:'Открыть ссылку в новой вкладке',click:()=>{if(!deleting)newTab(id,params.linkURL,false);}}]).popup();}});
  wc.on('did-create-window',popup=>{popups.set(popup,id);secure(popup.webContents,id);popup.on('closed',()=>popups.delete(popup));});
  wc.on('before-input-event',(e,input)=>{if(input.type!=='keyDown'||!(input.meta||input.control))return;const n=Number(input.key);if(n>=1&&n<=9&&config.profiles[n-1]){e.preventDefault();switchTo(config.profiles[n-1].id);}});
@@ -2376,8 +2313,7 @@ function openTab(profileId:string,tab:Tab){
  if(tab.mobile===true)mobileTabs.add(tab.id);
  const ses=session.fromPartition('persist:profile-'+profileId,{cache:false});
  installPermissions(ses);
- const preload=noisePreloadPath(profileId);
- const view=new WebContentsView({webPreferences:{images:true,v8CacheOptions:'none',session:ses,nodeIntegration:false,contextIsolation:false,sandbox:true,webSecurity:true,backgroundThrottling:false,preload}});
+ const view=new WebContentsView({webPreferences:{images:true,v8CacheOptions:'none',session:ses,nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true,backgroundThrottling:false}});
  const wc=view.webContents;wc.setZoomMode('isolated');
  views.set(tab.id,view);win.contentView.addChildView(view);secure(wc,profileId);
  wc.on('destroyed',()=>{cancelTabSleep(tab.id);if(views.get(tab.id)===view){views.delete(tab.id);if(win&&!win.isDestroyed())win.contentView.removeChildView(view);}emit();});
@@ -2385,13 +2321,11 @@ function openTab(profileId:string,tab:Tab){
  const update=()=>{const url=webURL(wc.getURL());if(url)tab.url=url;scheduleSave();emit();};
  wc.on('did-start-loading',()=>{errors.delete(tab.id);emit();});wc.on('did-finish-load',()=>{errors.delete(tab.id);emit();});wc.on('did-stop-loading',update);
  wc.on('did-navigate',()=>{if(studioRecording?.seenTabs.has(tab.id)&&studioRecording.steps.length<1000)studioRecording.steps.push({kind:'navigation',url:studioSafeUrl(wc.getURL()),at:Date.now()});layout();update();});
- wc.on('dom-ready',()=>{if(mobileTabs.has(tab.id))injectIphone(wc);if(studioRecording&&(studioRecording.seenTabs.has(tab.id)||activeTab()===tab.id)){studioRecording.seenTabs.add(tab.id);void wc.executeJavaScript(studioInject).catch(()=>{});}});wc.on('dom-ready',layout);wc.on('did-navigate-in-page',update);
+ wc.on('dom-ready',()=>{if(studioRecording&&(studioRecording.seenTabs.has(tab.id)||activeTab()===tab.id)){studioRecording.seenTabs.add(tab.id);void wc.executeJavaScript(studioInject).catch(()=>{});}});wc.on('dom-ready',layout);wc.on('did-navigate-in-page',update);
  wc.on('page-title-updated',(_event,title)=>{tab.title=title.slice(0,200);scheduleSave();emit();});
  wc.on('did-fail-load',(_e,code,_desc,_url,main)=>{if(main&&code!==-3){errors.set(tab.id,'Не удалось загрузить страницу. Проверь интернет и данные прокси, затем нажми ↻.');emit();}});
  wc.on('render-process-gone',()=>{crashedTabs.add(tab.id);errors.set(tab.id,'Вкладка перестала отвечать. Нажми ↻ для восстановления.');emit();});
- void prepareSession(profileId).then(async()=>{
-  if(views.get(tab.id)!==view)return;
-  if(mobileTabs.has(tab.id))await applyMobile(wc,true);
+ void prepareSession(profileId).then(()=>{
   if(views.get(tab.id)===view&&!wc.isDestroyed())return wc.loadURL(tab.url);
  }).catch(()=>{emit();});
 }
@@ -3255,7 +3189,6 @@ async function command(action:unknown,value:unknown,farmToken?:object){
   if(config.profiles.length>=MAX_PROFILES)throw Error('Максимум '+MAX_PROFILES+' профилей.');
   const data=JSON.parse(text);if(data.proxyChoice==='new'||data.proxy)throw Error('Сначала добавь прокси в базу прокси.');const fields=profileFields(data);const plan=proxyPlan(data);
 
-  if(!fields.fingerprint)fields.fingerprint=buildFingerprint(getDefaultPreset().id);
   const p={id:randomUUID(),createdAt:Date.now(),creationOrder:nextProfileOrder(config.profiles),...fields,proxy:plan.proxy,login:data.login||'',password:data.password||'',accountData:data.accountData||data.facebookDataText||''};
   deleting=true;emit();
   let cookieIssue='';
@@ -3282,7 +3215,7 @@ async function command(action:unknown,value:unknown,farmToken?:object){
  }
  if(action==='add'){
   if(!text||text.length>60||config.profiles.length>=MAX_PROFILES)throw Error('Имя: 1–60 символов, максимум '+MAX_PROFILES+' профилей.');
-  const p={id:randomUUID(),createdAt:Date.now(),creationOrder:nextProfileOrder(config.profiles),name:text,fingerprint:buildFingerprint(getDefaultPreset().id)};config.profiles.push(p);switchTo(p.id);save();return;
+  const p={id:randomUUID(),createdAt:Date.now(),creationOrder:nextProfileOrder(config.profiles),name:text};config.profiles.push(p);switchTo(p.id);save();return;
  }
  if(action==='rename'){
   snapshotProfiles();
@@ -3335,8 +3268,7 @@ async function command(action:unknown,value:unknown,farmToken?:object){
   const cookies=await ses.cookies.get({});
   const clean=facebookCookieExport(cookies);
   const cookieJson=JSON.stringify(clean);
-  const profile=config.profiles.find(p=>p.id===config.active);
-  const ua=(profile?.useFingerprint&&profile.fingerprint?.userAgent)||await wc.executeJavaScript('navigator.userAgent').catch(()=>'');
+  const ua=await wc.executeJavaScript('navigator.userAgent').catch(()=>'');
   let token='';
   try{
    token=await wc.executeJavaScript(`
@@ -3385,8 +3317,7 @@ async function command(action:unknown,value:unknown,farmToken?:object){
    const cookies=await ses.cookies.get({});
    const clean=facebookCookieExport(cookies);
    const cookieJson=JSON.stringify(clean);
-   const profile=config.profiles.find(p=>p.id===profileId);
-   const ua=(profile?.useFingerprint&&profile.fingerprint?.userAgent)||await wc.executeJavaScript('navigator.userAgent').catch(()=>'');
+   const ua=await wc.executeJavaScript('navigator.userAgent').catch(()=>'');
    if(!sameProfile()||wc.isDestroyed())throw Error('inote: профиль или вкладка переключены. Заметка не создана.');
    const text=['TOKEN',token,'USER-AGENT',ua,'COOKIES',cookieJson].join('\n');
    const noteUrl=await inoteCreate(text,controller.signal);
@@ -3422,8 +3353,7 @@ async function command(action:unknown,value:unknown,farmToken?:object){
    const cookies=await ses.cookies.get({});
    const clean=facebookCookieExport(cookies);
    const cookieJson=JSON.stringify(clean);
-   const profile=config.profiles.find(p=>p.id===profileId);
-   const ua=(profile?.useFingerprint&&profile.fingerprint?.userAgent)||await wc.executeJavaScript('navigator.userAgent').catch(()=>'');
+   const ua=await wc.executeJavaScript('navigator.userAgent').catch(()=>'');
    if(!sameProfile()||wc.isDestroyed())throw Error('rentry: профиль или вкладка переключены. Заметка не создана.');
    const text=['TOKEN',token,'USER-AGENT',ua,'COOKIES',cookieJson].join('\n');
    const noteUrl=await rentryCreateViaBrowser(profileId,text,controller.signal);
@@ -3505,11 +3435,7 @@ async function command(action:unknown,value:unknown,farmToken?:object){
   const on=!mobileTabs.has(id);
   if(on)mobileTabs.add(id);else mobileTabs.delete(id);
   const tab=tabs.get(config.active||'')?.find(t=>t.id===id);if(tab)tab.mobile=on;save();
-  await applyMobile(view.webContents,on);
   layout();emit();
-  let url=view.webContents.getURL()||HOME;
-  try{const u=new URL(url);if(u.hostname==='m.facebook.com'){u.hostname='www.facebook.com';url=u.toString();}}catch{}
-  await view.webContents.loadURL(url).catch(()=>{});
   return;
  }
  if(action==='home')await wc.loadURL(HOME).catch(()=>{});
@@ -3592,7 +3518,7 @@ function createWindow(){
  const area=screen.getPrimaryDisplay().workArea;
  const offset=farmWorkerBootstrap?36*(farmWorkerBootstrap.id-1):0;
  const coords=farmWorkerBootstrap?{x:Math.min(area.x+offset,area.x+Math.max(0,area.width-880)),y:Math.min(area.y+offset,area.y+Math.max(0,area.height-550))}:{};
- win=new BrowserWindow({...coords,width:1320,height:860,minWidth:640,minHeight:480,title:farmWorkerBootstrap?'FB Workspace · FARM '+farmWorkerBootstrap.id:'FB Workspace',backgroundColor:'#101827',webPreferences:{preload:join(__dirname,'preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true,backgroundThrottling:false}});
+ win=new BrowserWindow({...coords,width:1320,height:860,minWidth:640,minHeight:480,title:farmWorkerBootstrap?'FB Workspace · FARM '+farmWorkerBootstrap.id:'FB Workspace · Тест без масок',backgroundColor:'#101827',webPreferences:{preload:join(__dirname,'preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true,backgroundThrottling:false}});
  if(farmWorkerBootstrap){
   win.webContents.on('page-title-updated',e=>{e.preventDefault();win?.setTitle('FB Workspace · Поток '+farmWorkerBootstrap.id);});
  }
@@ -3679,7 +3605,6 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
  app.whenReady().then(async()=>{
   if(process.platform==='darwin')app.dock?.setIcon(join(__dirname,'icon.png'));
   await initializeCrmAccess(!!farmWorkerBootstrap,async()=>{await command('automations-stop-all',undefined);});
-  app.userAgentFallback=nativeChrome().userAgent;
   configPath=join(app.getPath('userData'),'profiles.json');mkdirSync(app.getPath('userData'),{recursive:true});
   sessionKeeper=new SessionKeeper(join(app.getPath('userData'),'session-backups'),safeStorage,(id:string,message:string)=>{if(message)sessionErrors.set(id,message);else sessionErrors.delete(id);if(config)emit();});
   if(farmWorkerBootstrap)farmCookieJournal=new FarmCookieJournal(farmWorkerBootstrap.root,farmWorkerBootstrap.runId,safeStorage,{onError:(id:string)=>{sessionErrors.set(id,'Снимок cookies не сохранился. Проверь свободное место и Keychain.');}});

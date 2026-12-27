@@ -20,7 +20,7 @@ test('select existing proxy without name, preserve encrypted credentials and do 
 test('no proxy and stale selection',()=>{const h=harness({savedProxies:[],profiles:[]});assert.deepEqual(h.plan({proxyChoice:''}),{});assert.throws(()=>h.plan({proxyChoice:'gone'}),/не найден/);});
 test('delete unused proxy, persist result, reject missing id',async()=>{const c={savedProxies:[saved()],profiles:[]};const h=harness(c);await h.remove('p1');assert.equal(c.savedProxies.length,0);assert.equal(h.saves(),1);await assert.rejects(()=>h.remove('p1'),/не найден/);});
 test('delete assigned proxy preserves current connection and prevents startup reimport',async()=>{const c={savedProxies:[saved()],profiles:[{proxyPresetId:'p1',proxy:saved().proxy}]};const h=harness(c);await h.remove('p1');assert.equal(c.savedProxies.length,0);assert.equal(c.profiles[0].proxyPresetId,'');assert.deepEqual(c.profiles[0].proxy,saved().proxy);
- const start=source.indexOf('function migrateProxyNames()'),end=source.indexOf('function ensureFingerprint',start);
+ const start=source.indexOf('function migrateProxyNames()'),end=source.indexOf('function prepareSession(',start);
  new Function('config','randomUUID',transformSync(source.slice(start,end),{loader:'ts'}).code+';migrateProxyNames();')(c,()=> 'new-id');
  assert.equal(c.savedProxies.length,0);
 });

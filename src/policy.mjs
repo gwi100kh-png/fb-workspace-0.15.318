@@ -1,6 +1,13 @@
 import {parseProxy} from './proxy.mjs';
 export const MAX_PROFILES=2000;
-import {validFingerprint, buildFingerprint, getDefaultPreset, getGeoDefaults} from './fingerprint.mjs';
+
+// Keep legacy fields on the original stored profile for a reversible test.
+// Never forward them to the editor, a worker, or a new transfer.
+export function withoutBrowserOverrides(profile) {
+  const {fingerprint, useFingerprint, fingerprintPreset, fingerprintTimezone,
+    fingerprintLanguages, fingerprintAcceptLanguage, ...rest} = profile;
+  return rest;
+}
 
 export function webURL(value) {
   if (typeof value !== 'string' || value.length > 8192) return null;
@@ -10,7 +17,7 @@ export function validConfig(data) {
   if(!data||data.version!==1||!Array.isArray(data.profiles)||data.profiles.length>MAX_PROFILES)return false;
   if(data.pageZoomMode!==undefined&&!['normal','large'].includes(data.pageZoomMode))return false;
   if(!(data.fast===undefined||typeof data.fast==='boolean')||!validSavedProxies(data.savedProxies)||!(data.sleepEnabled===undefined||typeof data.sleepEnabled==='boolean')||!(data.sleepMinutes===undefined||[1,5,15].includes(data.sleepMinutes)))return false;
-  if(!data.profiles.every(p=>p&&typeof p==='object'&&typeof p.id==='string'&&/^[a-f0-9-]{36}$/.test(p.id)&&typeof p.name==='string'&&p.name.trim().length>0&&p.name.length<=60&&validStoredProxy(p.proxy)&&validTabs(p)&&(p.geo===undefined||p.geo===''||/^[A-Z]{2}$/.test(p.geo))&&(p.gender===undefined||['','female','male'].includes(p.gender))&&(p.note===undefined||(typeof p.note==='string'&&p.note.length<=1000))&&(p.group===undefined||typeof p.group==='string'&&p.group.length<=40)&&(p.color===undefined||['blue','green','amber','purple','rose','gray'].includes(p.color))&&(p.fingerprint===undefined||validFingerprint(p.fingerprint))&&(p.useFingerprint===undefined||typeof p.useFingerprint==='boolean')))return false;
+  if(!data.profiles.every(p=>p&&typeof p==='object'&&typeof p.id==='string'&&/^[a-f0-9-]{36}$/.test(p.id)&&typeof p.name==='string'&&p.name.trim().length>0&&p.name.length<=60&&validStoredProxy(p.proxy)&&validTabs(p)&&(p.geo===undefined||p.geo===''||/^[A-Z]{2}$/.test(p.geo))&&(p.gender===undefined||['','female','male'].includes(p.gender))&&(p.note===undefined||(typeof p.note==='string'&&p.note.length<=1000))&&(p.group===undefined||typeof p.group==='string'&&p.group.length<=40)&&(p.color===undefined||['blue','green','amber','purple','rose','gray'].includes(p.color))))return false;
   if(new Set(data.profiles.map(p=>p.id)).size!==data.profiles.length)return false;
   const tabIds=data.profiles.flatMap(p=>Array.isArray(p.tabs)?p.tabs.map(t=>t.id):[]);
   if(new Set(tabIds).size!==tabIds.length)return false;
@@ -22,30 +29,7 @@ export function profileFields(data) {
  const geo=data.geo.trim().toUpperCase();
  if(geo && !/^[A-Z]{2}$/.test(geo)) throw Error('Гео: две латинские буквы, например AU.');
 
- let fingerprint;
- try {
-   const presetId = (data.fingerprint && data.fingerprint.preset) || data.fingerprintPreset || getDefaultPreset().id;
-   const geoDefaults = getGeoDefaults(geo);
-   const overrides = {};
-   // Prefer explicit user values, then geo defaults
-   if (typeof data.fingerprintTimezone === 'string' && data.fingerprintTimezone.trim()) overrides.timezone = data.fingerprintTimezone;
-   else if (geoDefaults) overrides.timezone = geoDefaults.tz;
-   if (typeof data.fingerprintAcceptLanguage === 'string' && data.fingerprintAcceptLanguage.trim()) overrides.acceptLanguage = data.fingerprintAcceptLanguage;
-   else if (geoDefaults) overrides.acceptLanguage = geoDefaults.accept;
-   if (Array.isArray(data.fingerprintLanguages) && data.fingerprintLanguages.length) overrides.languages = data.fingerprintLanguages;
-   else if (geoDefaults) overrides.languages = geoDefaults.langs;
-   if (data.fingerprint && typeof data.fingerprint === 'object') {
-     if (data.fingerprint.timezone && !overrides.timezone) overrides.timezone = data.fingerprint.timezone;
-     if (data.fingerprint.acceptLanguage && !overrides.acceptLanguage) overrides.acceptLanguage = data.fingerprint.acceptLanguage;
-     if (Array.isArray(data.fingerprint.languages) && data.fingerprint.languages.length && !overrides.languages) overrides.languages = data.fingerprint.languages;
-   }
-   fingerprint = buildFingerprint(presetId, overrides);
-   if (!validFingerprint(fingerprint)) throw Error('Некорректная маска браузера.');
- } catch (e) {
-   throw Error(e instanceof Error ? e.message : 'Некорректная маска браузера.');
- }
-
- return {name:data.name.trim(),geo,gender:data.gender,note:data.note, group:typeof data.group==='string'?data.group.slice(0,40):'', fingerprint, useFingerprint:!!data.useFingerprint};
+ return {name:data.name.trim(),geo,gender:data.gender,note:data.note, group:typeof data.group==='string'?data.group.slice(0,40):''};
 }
 export function profileSearchNames(query){
  if(!/[\r\n]/.test(query))return null;

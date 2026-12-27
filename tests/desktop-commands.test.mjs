@@ -6,7 +6,7 @@ import {randomUUID} from 'node:crypto';
 import {EventEmitter} from 'node:events';
 import assert from 'node:assert/strict';
 import {bulkProxyPlans} from '../src/bulk-proxy-plans.mjs';
-import {validConfig,parseLinkList,webURL} from '../src/policy.mjs';
+import {validConfig,parseLinkList,webURL,withoutBrowserOverrides} from '../src/policy.mjs';
 import {requireTargets,checkedGeo,batchNames} from '../src/profile-guards.mjs';
 import {confirmStops,stopAutomations} from '../src/stop-automations.mjs';
 // Exercise the real handlers in isolation. No Electron, real windows, account files or network.
@@ -93,7 +93,7 @@ test('1150 progress events send only start and end full states with separate pro
 });
 test('profile summaries omit private values, inactive account data and encrypted proxy values',()=>{
  const env=setup();
- const project=handler({...env,proxyChecks:new Map()},section('function profileForDisplay(','function state():State'),'','profileForDisplay');
+ const project=handler({...env,withoutBrowserOverrides,proxyChecks:new Map()},section('function profileForDisplay(','function state():State'),'','profileForDisplay');
  const sample={...env.config.profiles[0],login:'demo',password:'demo',twoFactorSecretEncrypted:'demo',accountData:'local example',proxy:{server:'example.invalid',username:'',passwordEncrypted:'demo'}};
  const shown=project(sample);
  assert.equal(shown.accountData,sample.accountData);
