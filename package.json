@@ -1,9 +1,9 @@
 {
   "name": "fb-workspace",
   "productName": "FB Workspace",
-  "version": "0.15.323",
-  "releaseDate": "2026-12-27",
-  "releaseNote": "Кнопка «Для fbtool» копирует строку в формате токен|имя профиля UID|UA|cookies|.",
+  "version": "0.15.324",
+  "releaseDate": "2026-12-28",
+  "releaseNote": "Кнопка «Для fbtool» копирует токен|имя UID|UA|cookies только c_user, xs, fr, datr без вертикальной черты в конце.",
   "description": "Local isolated browser profiles for macOS",
   "author": "FB Workspace",
   "private": true,
