@@ -1,9 +1,9 @@
 {
   "name": "fb-workspace",
   "productName": "FB Workspace",
-  "version": "0.15.324",
-  "releaseDate": "2026-12-28",
-  "releaseNote": "Кнопка «Для fbtool» копирует токен|имя UID|UA|cookies только c_user, xs, fr, datr без вертикальной черты в конце.",
+  "version": "0.15.325",
+  "releaseDate": "2026-12-29",
+  "releaseNote": "Экспорт профиля сохраняет маску браузера. Импорт на другом Mac открывает тот же отпечаток: UA, заголовки, холст, видеокарта и устройства.",
   "description": "Local isolated browser profiles for macOS",
   "author": "FB Workspace",
   "private": true,

@@ -31,6 +31,7 @@ const noop=()=>{};
 const id='12345678-1234-1234-1234-123456789abc';
 const old={fingerprint:{preset:'previous',userAgent:'legacy value'},useFingerprint:true,
  fingerprintPreset:'previous',fingerprintTimezone:'old',fingerprintLanguages:['old'],fingerprintAcceptLanguage:'old'};
+const savedMask={preset:'macos-chrome-131',userAgent:'Mozilla/5.0 Saved Mask',platform:'MacIntel',languages:['pl-PL','pl','en'],timezone:'Europe/Warsaw',acceptLanguage:'pl-PL,pl;q=0.9,en;q=0.8',secChUa:'"Chromium";v="131"',secChUaMobile:'?0',secChUaPlatform:'"macOS"',noiseSeed:'transfer-seed'};
 
 test('upgrading keeps the installed app identity, profile location and release metadata',()=>{
  const pkg=JSON.parse(read('../package.json')),lock=JSON.parse(read('../package-lock.json'));
@@ -82,25 +83,37 @@ for(const protectedProfiles of [false,true])test(
  assert.equal(JSON.parse(readFileSync(path,'utf8')).version,protectedProfiles?2:1);
  const reloaded=await loadProfiles(options);
  assert.deepEqual(reloaded.config,original);
- for(const p of reloaded.config.profiles)assert.equal('fingerprint' in withoutBrowserOverrides(p),false);
+ for(const p of reloaded.config.profiles){
+  assert.equal('fingerprintPreset' in withoutBrowserOverrides(p),false);
+  assert.equal('fingerprintTimezone' in withoutBrowserOverrides(p),false);
+ }
 });
 
-test('legacy settings are inert for edits, display, workers and transfers without changing the saved original',()=>{
+test('saved browser mask survives edit, display and transfer, and keeps its noise seed on a new Mac',()=>{
  const fields={name:'Test',geo:'PL',note:'retain',gender:'',group:''};
- const profile={id,...fields,...structuredClone(old)},before=structuredClone(profile);
+ const profile={id,...fields,fingerprint:savedMask,useFingerprint:true,fingerprintPreset:'previous',fingerprintTimezone:'old',fingerprintLanguages:['old'],fingerprintAcceptLanguage:'old'};
+ const before=structuredClone(profile);
  assert.equal(validConfig({version:1,active:id,profiles:[profile]}),true);
- assert.deepEqual(profileFields(profile),fields);
- assert.deepEqual(withoutBrowserOverrides(profile),{id,...fields});
+ const edited=profileFields(profile);
+ assert.equal(edited.name,'Test');
+ assert.equal(edited.fingerprint.userAgent,savedMask.userAgent);
+ assert.equal(edited.fingerprint.noiseSeed,'transfer-seed');
+ assert.equal(edited.useFingerprint,true);
+ assert.equal('fingerprintPreset' in withoutBrowserOverrides(profile),false);
+ assert.equal(withoutBrowserOverrides(profile).fingerprint.noiseSeed,'transfer-seed');
  const display=load(section('function profileForDisplay(', 'function state(')+';return profileForDisplay;',
   {config:{active:id},proxyChecks:new Map(),withoutBrowserOverrides});
  const exported=exportEntry(profile,[],noop);
- const pack=JSON.stringify({format:'fb-workspace-profiles',version:1,profiles:[{profile,cookies:[]}]});
+ const pack=JSON.stringify({format:'fb-workspace-profiles',version:1,profiles:[{profile:exported.profile,cookies:[]}]});
  const imported=parseTransfer(pack,noop)[0].profile;
- for(const p of [display(profile),exported.profile,imported]){
-  for(const key of Object.keys(old))assert.equal(key in p,false,key);
-  assert.equal(p.geo,'PL');
-  assert.equal(p.note,'retain');
- }
+ assert.notEqual(imported.id,id);
+ assert.equal(imported.fingerprint.userAgent,savedMask.userAgent);
+ assert.equal(imported.fingerprint.noiseSeed,'transfer-seed');
+ assert.equal(imported.fingerprint.platform,'MacIntel');
+ assert.equal(imported.useFingerprint,true);
+ assert.equal(display(profile).fingerprint.userAgent,savedMask.userAgent);
+ assert.equal(exported.profile.geo,'PL');
+ assert.equal(imported.note,'retain');
  assert.deepEqual(profile,before);
 });
 
@@ -113,7 +126,7 @@ test('English is the default before Chromium starts, the three app windows remai
  assert.match(read('ui.tsx'),/Мобильная версия Facebook/);
 });
 
-test('restored tabs load the right website after session setup with no identity preload or injection',async()=>{
+test('restored tabs load the right website after session setup and carry the same mask preload',async()=>{
  const session={},views=new Map(),mobileTabs=new Set(),scripts=[],loads=[],popups=new Map();
  let ready;
  const pending=new Promise(resolve=>{ready=resolve;});
@@ -121,19 +134,21 @@ test('restored tabs load the right website after session setup with no identity 
   constructor({webPreferences}){
    this.options=webPreferences;
    this.webContents=Object.assign(new EventEmitter(),{
-    session, isDestroyed:()=>false, setZoomMode:noop,
+    session, isDestroyed:()=>false, setZoomMode:noop, setUserAgent:noop,
     setWindowOpenHandler:fn=>{this.open=fn;},
     executeJavaScript:async script=>{scripts.push(script);},
     loadURL:async url=>{loads.push(url);}
    });
   }
  }
- const scope={facebookViewURL,config:{fast:false},session:{fromPartition:key=>{
+ const scope={facebookViewURL,config:{fast:false,profiles:[{id,fingerprint:savedMask,useFingerprint:true}]},session:{fromPartition:key=>{
   assert.equal(key,'persist:profile-'+id);
   return session;
  }},views,mobileTabs,popups,
   win:{contentView:{addChildView:noop}},WebContentsView:View,webURL,deleting:false,
-  installPermissions:noop,studioRecording:null,emit:noop,layout:noop,prepareSession:()=>pending};
+  installPermissions:noop,studioRecording:null,emit:noop,layout:noop,prepareSession:()=>pending,
+  applyPageMask:(wc)=>scripts.push('mask:'+id),noisePreloadPath:()=>'/tmp/mask-'+id+'.cjs',
+  applyMobileUserAgent:wc=>{wc.setUserAgent('iphone');},MOBILE_NAVIGATOR_SCRIPT:'iphone-navigator'};
  const open=load(section('function secure(', 'function newTab(')+
   section('function openTab(', 'function recoverCrashedTab(')+';return openTab;',scope);
  for(const mobile of [false,true])open(id,{id:String(mobile),mobile,url:'https://example.invalid/'+mobile});
@@ -153,17 +168,17 @@ test('restored tabs load the right website after session setup with no identity 
   for(const prefs of [v.options,popup.overrideBrowserWindowOptions.webPreferences]){
    assert.equal(prefs.session,session);
    assert.equal(prefs.sandbox,true);
-   assert.equal(prefs.contextIsolation,true);
+   assert.equal(prefs.contextIsolation,false);
    assert.equal(prefs.nodeIntegration,false);
    assert.equal(prefs.webSecurity,true);
-   assert.equal('preload' in prefs,false);
+   assert.equal(prefs.preload,'/tmp/mask-'+id+'.cjs');
   }
   const child=new EventEmitter();
   child.webContents=new View({}).webContents;
   v.webContents.emit('did-create-window',child);
   child.webContents.emit('dom-ready');
  }
- assert.deepEqual(scripts,[]);
+ assert.ok(scripts.filter(s=>s==='mask:'+id).length>=4);
 });
 
 function phoneFixture(url=facebookHome(false),prepareSession=noop){
@@ -178,7 +193,8 @@ function phoneFixture(url=facebookHome(false),prepareSession=noop){
   webURL,facebookViewURL,facebookHome,addressURL,prepareSession,errors,current:()=>views.get(active)?.webContents,
   tabs:new Map([[id,[tab]]]),activeTab:()=>active,scheduleSave:noop,emit:noop,pageViewBounds,interfaceZoomFactor,pageZoomFactor,
   win:{isDestroyed:()=>false,getContentSize:()=>[1350,870],webContents:{getZoomFactor:()=>1}},
-  chromeHeight:230,measureChrome:noop,measuredGeometry:'',geometryKey:()=>'',editorOpen:false};
+  chromeHeight:230,measureChrome:noop,measuredGeometry:'',geometryKey:()=>'',editorOpen:false,
+  applyMobileUserAgent:()=>{}};
  const command=load(section('function layout()', 'function secure(')+
   section('const switchingView=', 'function selectTab(')+
   "return async function(action='mobile-toggle',text=''){"+
@@ -252,7 +268,10 @@ test('failed or redirected switch restores the desktop button and does not retry
  }
 });
 
-test('no global identity override, emulation, manual request headers or preset UI',()=>{
- assert.doesNotMatch(main,/userAgentFallback|setUserAgent|onBeforeSendHeaders|enableDeviceEmulation|Emulation\.|navigatorSpoofScript|noisePreloadPath|injectIphone|[.]\/canvas-noise|[.]\/fingerprint/);
- assert.doesNotMatch(read('ui.tsx'),/fingerprint|fpPreset|fpTimezone|Маска браузера/i);
+test('mask is applied in the session and is not a removable preset control',()=>{
+ assert.match(main,/browserMask|profileMask/);
+ assert.match(main,/noisePreloadPath/);
+ assert.match(main,/pageMaskScript/);
+ assert.doesNotMatch(main,/userAgentFallback|enableDeviceEmulation|injectIphone/);
+ assert.doesNotMatch(read('ui.tsx'),/fpPreset|Маска браузера/i);
 });

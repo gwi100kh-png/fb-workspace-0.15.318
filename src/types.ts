@@ -1,6 +1,24 @@
 export type ProxySettings = {server:string;username:string;password?:string;passwordEncrypted?:string;hasPassword?:boolean};
 export type ProxyCheck = {status:'unknown'|'checking'|'ok'|'error';checkedAt?:number;ip?:string;country?:string;message?:string};
 
+export type Fingerprint = {
+  preset: string;
+  userAgent: string;
+  platform: string;
+  languages: string[];
+  timezone: string;
+  acceptLanguage: string;
+  secChUa: string;
+  secChUaMobile: string;
+  secChUaPlatform: string;
+  secChUaFullVersionList?: string;
+  secChUaArch?: string;
+  secChUaBitness?: string;
+  secChUaModel?: string;
+  secChUaPlatformVersion?: string;
+  noiseSeed?: string;
+};
+
 export type Profile = {
   lastFanPageName?:string;
   createdAt?:number;
@@ -20,6 +38,8 @@ export type Profile = {
   accountData?:string;
   twoFactorSecretEncrypted?:string;
   twoFactorSecretStoredAt?:number;
+  fingerprint?:Fingerprint;
+  useFingerprint?:boolean;
 };
 
 export type GeoStatus={running:boolean;paused?:boolean;canSkip?:boolean;city:string;phase:string;message:string;locationsDone:boolean;results:{name:string;url:string;status:string;members?:number;message?:string;participation?:string}[]};

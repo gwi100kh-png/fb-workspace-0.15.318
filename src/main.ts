@@ -68,8 +68,10 @@ import {parseFacebookData} from './facebook-data.mjs';
 import {facebookLoginProbeScript,facebookLoginClickScript,facebookLoginChooseAppScript,facebookLoginAppSelectedScript,facebookLoginAppPointScript,facebookLoginAppRowPointScript,facebookLoginContinuePointScript,facebookLoginAppDiagnosticScript,facebookLoginModalContinueClickScript,facebookLoginCodeScript} from './facebook-login-flow.mjs';
 import {mobileLoginProbeScript,mobileLoginClickScript,mobileLoginFillScript,mobileLoginPointScript,mobileLoginBoxesScript} from './mobile-login-flow.mjs';
 import {parseLinkList,addressURL,webURL,validConfig,profileFields,withoutBrowserOverrides,MAX_PROFILES} from './policy.mjs';
+import {browserMask,clientHintHeaders,navigatorSpoofScript} from './fingerprint.mjs';
+import {canvasWebglNoiseScript} from './canvas-noise.mjs';
 import {parseProxy,parseProxyLine,proxyOptions,proxyAuthMatches} from './proxy.mjs';
-import type {Profile,State,ProxySettings,ProxyCheck} from './types';
+import type {Profile,State,ProxySettings,ProxyCheck,Fingerprint} from './types';
 import {blockFastRequest,isFacebookPost,FAST_CSS,FAST_MEDIA_SCRIPT} from './fast.mjs';
 import {lookupExit} from './proxy-check';
 let win:BrowserWindow|null=null;
@@ -550,7 +552,7 @@ async function mergeCompletedFarmWorker(worker:WorkerInfo,runId:string){
  for(const entry of result.profiles){
   const parentProfile=config.profiles.find(p=>p.id===entry.profileId);
   if(!parentProfile||!entry.profile)continue;
-  for(const key of ['name','geo','lastFanPageName','accountData','note','group','gender','color','proxy'] as const){
+  for(const key of ['name','geo','lastFanPageName','accountData','note','group','gender','color','proxy','fingerprint'] as const){
    if(Object.prototype.hasOwnProperty.call(entry.profile,key)) (parentProfile as any)[key]=(entry.profile as any)[key];
   }
   if(entry.profile.twoFactorSecretEncrypted){
@@ -864,12 +866,36 @@ const views=new Map<string,WebContentsView>();
 // iPhone user-agent is applied only while the mobile Facebook view is active.
 const IPHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1';
 const mobileTabs=new Set<string>();
-const defaultUserAgents = new Map<string, string>();
-function applyMobileUserAgent(wc: Electron.WebContents, mobile: boolean) {
-  if (wc.isDestroyed()) return;
-  if (!defaultUserAgents.has(wc.id.toString())) defaultUserAgents.set(wc.id.toString(), wc.getUserAgent());
-  wc.setUserAgent(mobile ? IPHONE_UA : (defaultUserAgents.get(wc.id.toString()) || ''));
+function profileMask(profileId:string):Fingerprint{
+ const profile=config.profiles.find(p=>p.id===profileId);
+ return browserMask(profile||{id:profileId});
 }
+function applyMobileUserAgent(wc: Electron.WebContents, mobile: boolean, profileId?: string) {
+  if (wc.isDestroyed()) return;
+  const desktop=profileId?profileMask(profileId).userAgent:wc.getUserAgent();
+  wc.setUserAgent(mobile ? IPHONE_UA : desktop);
+}
+function isMobileContents(webContentsId?:number){
+ if(!webContentsId)return false;
+ for(const [tabId,view] of views)if(mobileTabs.has(tabId)&&view.webContents.id===webContentsId)return true;
+ return false;
+}
+function pageMaskScript(profileId:string){
+ const fp=profileMask(profileId);
+ return navigatorSpoofScript(fp)+'\n'+canvasWebglNoiseScript(fp.platform,fp.noiseSeed||profileId)+'\n';
+}
+function noisePreloadPath(profileId:string){
+ const dir=join(app.getPath('userData'),'noise');
+ mkdirSync(dir,{recursive:true});
+ const file=join(dir,profileId+'.cjs');
+ writeFileSync(file,pageMaskScript(profileId));
+ return file;
+}
+function applyPageMask(wc:Electron.WebContents,profileId:string){
+ if(wc.isDestroyed())return;
+ void wc.executeJavaScript(pageMaskScript(profileId)).catch(()=>{});
+}
+const MOBILE_NAVIGATOR_SCRIPT=`(()=>{try{const ua=${JSON.stringify(IPHONE_UA)};const define=(o,p,v)=>{try{Object.defineProperty(o,p,{get:()=>v,configurable:true});}catch(e){}};define(Navigator.prototype,'userAgent',ua);define(navigator,'userAgent',ua);define(Navigator.prototype,'platform','iPhone');define(navigator,'platform','iPhone');define(Navigator.prototype,'maxTouchPoints',5);define(navigator,'maxTouchPoints',5);}catch(e){}})();`;
 const photoTabs=new Set<string>();
 function photoPool(){return new PhotoPool(join(app.getPath('pictures'),'FB Workspace','Photo'),join(farmWorkerBootstrap?.photoRoot||app.getPath('userData'),'photo-cycle.json'));}
 const errors=new Map<string,string>();
@@ -1068,18 +1094,36 @@ function prepareSession(id:string){
    const socksPassword=proxy?.server.startsWith('socks5://')&&proxy.passwordEncrypted?safeStorage.decryptString(Buffer.from(proxy.passwordEncrypted,'base64')):'';
    await ses.setProxy(await socksBridges.options(id,proxy,socksPassword) as Electron.ProxyConfig);
 
-   // Chromium owns request headers, browser identity and WebRTC.
+   const fp=profileMask(id);
+   profile.fingerprint=fp;profile.useFingerprint=true;
+   const ua=fp.userAgent;
+   ses.setUserAgent(ua);
+   const hintHeaders=clientHintHeaders(fp);
+   ses.webRequest.onBeforeSendHeaders((details,callback)=>{
+    const headers={...details.requestHeaders};
+    if(isMobileContents(details.webContentsId)){
+     headers['User-Agent']=IPHONE_UA;
+     headers['sec-ch-ua-mobile']='?1';
+     headers['sec-ch-ua-platform']='"iOS"';
+    }else{
+     for(const [k,v] of Object.entries(hintHeaders))headers[k]=v;
+     headers['User-Agent']=ua;
+    }
+    callback({requestHeaders:headers});
+   });
+   try{ses.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');}catch{}
    installPermissions(ses);
 
    blocked.delete(id);networkErrors.delete(id);
-  }catch{networkErrors.set(id,'Не удалось применить прокси. Проверь настройки и сохрани профиль ещё раз.');throw Error('Не удалось применить прокси.');}
+  }catch{networkErrors.set(id,'Не удалось применить прокси или маску браузера. Проверь настройки и сохрани профиль ещё раз.');throw Error('Не удалось применить прокси.');}
  });
  proxyReady.set(id,ready);
  void ready.catch(()=>{if(proxyReady.get(id)===ready)proxyReady.delete(id);});
  return ready;
 }
 async function changeProfile(profile:Profile,fields:ReturnType<typeof profileFields>|Profile,proxy:ProxySettings|undefined){
- const changed=JSON.stringify(proxy)!==JSON.stringify(profile.proxy)||blocked.has(profile.id);
+ const fingerprintChanged=JSON.stringify(fields.fingerprint||null)!==JSON.stringify(profile.fingerprint||null)||!!fields.useFingerprint!==!!profile.useFingerprint;
+ const changed=JSON.stringify(proxy)!==JSON.stringify(profile.proxy)||blocked.has(profile.id)||fingerprintChanged;
  if(!changed){Object.assign(profile,fields);delete profile.color;save();emit();return;}
  deleting=true;emit();
  try{
@@ -2285,6 +2329,7 @@ function secure(wc:WebContents,id:string){
  wc.on('did-navigate-in-page',()=>{if(config.fast)void wc.executeJavaScript('window.__fwFastRefresh?.()').catch(()=>{});});
  wc.on('dom-ready',()=>{
   if(config.fast&&![...photoTabs].some(tabId=>views.get(tabId)?.webContents===wc)){void wc.insertCSS(FAST_CSS).catch(()=>{});void wc.executeJavaScript(FAST_MEDIA_SCRIPT).catch(()=>{});}
+  applyPageMask(wc,id);
  });
  wc.on('login',(event,details,auth,callback)=>{
   if(!auth.isProxy)return;
@@ -2301,7 +2346,7 @@ function secure(wc:WebContents,id:string){
   if(webURL(url)&&disposition!=='new-window'){
    newTab(id,url,disposition!=='background-tab');return {action:'deny'};
   }
-  return webURL(url)?{action:'allow',overrideBrowserWindowOptions:{width:1000,height:760,webPreferences:{images:true,v8CacheOptions:'none',session:wc.session,nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true}}}:{action:'deny'};});
+  return webURL(url)?{action:'allow',overrideBrowserWindowOptions:{width:1000,height:760,webPreferences:{images:true,v8CacheOptions:'none',session:wc.session,nodeIntegration:false,contextIsolation:false,sandbox:true,webSecurity:true,preload:noisePreloadPath(id)}}}:{action:'deny'};});
  wc.on('context-menu',(_event,params)=>{if(webURL(params.linkURL)){Menu.buildFromTemplate([{label:'Открыть ссылку в новой вкладке',click:()=>{if(!deleting)newTab(id,params.linkURL,false);}}]).popup();}});
  wc.on('did-create-window',popup=>{popups.set(popup,id);secure(popup.webContents,id);popup.on('closed',()=>popups.delete(popup));});
  wc.on('before-input-event',(e,input)=>{if(input.type!=='keyDown'||!(input.meta||input.control))return;const n=Number(input.key);if(n>=1&&n<=9&&config.profiles[n-1]){e.preventDefault();switchTo(config.profiles[n-1].id);}});
@@ -2324,16 +2369,17 @@ function openTab(profileId:string,tab:Tab){
  if(tab.mobile===true)mobileTabs.add(tab.id);
  const ses=session.fromPartition('persist:profile-'+profileId,{cache:false});
  installPermissions(ses);
- const view=new WebContentsView({webPreferences:{images:true,v8CacheOptions:'none',session:ses,nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true,backgroundThrottling:false}});
+ const preload=noisePreloadPath(profileId);
+ const view=new WebContentsView({webPreferences:{images:true,v8CacheOptions:'none',session:ses,nodeIntegration:false,contextIsolation:false,sandbox:true,webSecurity:true,backgroundThrottling:false,preload}});
  const wc=view.webContents;wc.setZoomMode('isolated');
- if(tab.mobile===true)applyMobileUserAgent(wc,true);
+ if(tab.mobile===true)applyMobileUserAgent(wc,true,profileId);
  views.set(tab.id,view);win.contentView.addChildView(view);secure(wc,profileId);
  wc.on('destroyed',()=>{cancelTabSleep(tab.id);if(views.get(tab.id)===view){views.delete(tab.id);if(win&&!win.isDestroyed())win.contentView.removeChildView(view);}emit();});
  wc.on('will-prevent-unload',()=>{errors.set(tab.id,'Страница осталась в памяти: есть несохранённые изменения.');emit();});
  const update=()=>{const url=webURL(wc.getURL());if(url)tab.url=url;scheduleSave();emit();};
  wc.on('did-start-loading',()=>{errors.delete(tab.id);emit();});wc.on('did-finish-load',()=>{errors.delete(tab.id);emit();});wc.on('did-stop-loading',update);
  wc.on('did-navigate',()=>{if(studioRecording?.seenTabs.has(tab.id)&&studioRecording.steps.length<1000)studioRecording.steps.push({kind:'navigation',url:studioSafeUrl(wc.getURL()),at:Date.now()});layout();update();});
- wc.on('dom-ready',()=>{if(studioRecording&&(studioRecording.seenTabs.has(tab.id)||activeTab()===tab.id)){studioRecording.seenTabs.add(tab.id);void wc.executeJavaScript(studioInject).catch(()=>{});}});wc.on('dom-ready',layout);wc.on('did-navigate-in-page',update);
+ wc.on('dom-ready',()=>{if(mobileTabs.has(tab.id))void wc.executeJavaScript(MOBILE_NAVIGATOR_SCRIPT).catch(()=>{});if(studioRecording&&(studioRecording.seenTabs.has(tab.id)||activeTab()===tab.id)){studioRecording.seenTabs.add(tab.id);void wc.executeJavaScript(studioInject).catch(()=>{});}});wc.on('dom-ready',layout);wc.on('did-navigate-in-page',update);
  wc.on('page-title-updated',(_event,title)=>{tab.title=title.slice(0,200);scheduleSave();emit();});
  wc.on('did-fail-load',(_e,code,_desc,_url,main)=>{if(main&&code!==-3){errors.set(tab.id,'Не удалось загрузить страницу. Проверь интернет и данные прокси, затем нажми ↻.');emit();}});
  wc.on('render-process-gone',()=>{crashedTabs.add(tab.id);errors.set(tab.id,'Вкладка перестала отвечать. Нажми ↻ для восстановления.');emit();});
@@ -2375,7 +2421,7 @@ async function toggleMobileView(){
   const apply=(enabled:boolean)=>{
    if(enabled)mobileTabs.add(id);else mobileTabs.delete(id);
    tab.mobile=enabled;
-   applyMobileUserAgent(wc, enabled);
+   applyMobileUserAgent(wc, enabled, profileId);
    scheduleSave();layout();emit();
   };
   apply(on);
@@ -2499,6 +2545,8 @@ async function transferProfiles(action:string,text:string){
    const ids=requireTargets(JSON.parse(text),config.profiles);
    const selected=config.profiles.filter(p=>ids.includes(p.id));
    if(!selected.length)throw Error('Выбери профили.');
+   for(const p of selected){p.fingerprint=browserMask(p);p.useFingerprint=true;}
+   save();
    const picked=await dialog.showSaveDialog(win,{title:'Экспорт профилей — файл содержит cookies и пароли, храни его в безопасном месте',defaultPath:'FB-profiles.fbprofiles',filters:[{name:'Профили FB Workspace',extensions:['fbprofiles']}]});
    if(picked.canceled||!picked.filePath)return;
    save();
@@ -2512,7 +2560,7 @@ async function transferProfiles(action:string,text:string){
    if(Buffer.byteLength(output)>MAX_TRANSFER_BYTES)throw Error('Файл слишком большой. Экспортируй меньше профилей за один раз.');
    const tmp=picked.filePath+'.'+randomUUID()+'.tmp';
    try{writeFileSync(tmp,output,{mode:0o600,flag:'wx'});renameSync(tmp,picked.filePath);}finally{rmSync(tmp,{force:true});}
-   await dialog.showMessageBox(win,{type:'info',message:`Экспортировано профилей: ${entries.length}`,detail:'Файл содержит cookies и пароли без шифрования. Передавай его только доверенным людям. На другом компьютере используй «Импорт профилей». Facebook может запросить повторный вход.'});
+   await dialog.showMessageBox(win,{type:'info',message:`Экспортировано профилей: ${entries.length}`,detail:'Файл содержит cookies, пароли и маску браузера. На другом Mac профиль откроется с тем же отпечатком. Передавай файл только доверенным людям.'});
   }else{
    const picked=await dialog.showOpenDialog(win,{title:'Импорт профилей',properties:['openFile'],filters:[{name:'Профили FB Workspace',extensions:['fbprofiles']}]});
    if(picked.canceled||!picked.filePaths[0])return;
@@ -2536,7 +2584,7 @@ async function transferProfiles(action:string,text:string){
     }
    });
    emit();
-   await dialog.showMessageBox(win,{type:'info',message:`Импортировано профилей: ${entries.length}`,detail:'Профили добавлены в список. Существующие профили и общие настройки сохранены. Повторный импорт создаёт отдельные копии.'});
+   await dialog.showMessageBox(win,{type:'info',message:`Импортировано профилей: ${entries.length}`,detail:'Профили добавлены вместе с сохранённой маской браузера. Для Facebook это тот же компьютер, если прокси профиля тот же.'});
   }
  }finally{deleting=false;emit();}
 }
@@ -3271,7 +3319,7 @@ async function command(action:unknown,value:unknown,farmToken?:object){
  }
  if(action==='add'){
   if(!text||text.length>60||config.profiles.length>=MAX_PROFILES)throw Error('Имя: 1–60 символов, максимум '+MAX_PROFILES+' профилей.');
-  const p={id:randomUUID(),createdAt:Date.now(),creationOrder:nextProfileOrder(config.profiles),name:text};config.profiles.push(p);switchTo(p.id);save();return;
+  const p={id:randomUUID(),createdAt:Date.now(),creationOrder:nextProfileOrder(config.profiles),name:text,useFingerprint:true};p.fingerprint=browserMask(p);config.profiles.push(p);switchTo(p.id);save();return;
  }
  if(action==='rename'){
   snapshotProfiles();
@@ -3329,7 +3377,7 @@ async function command(action:unknown,value:unknown,farmToken?:object){
     .filter(c=>needed.has(c.name))
     .map(c=>({name:c.name,value:c.value,domain:c.domain,path:c.path||'/'}));
   const cookieJson=JSON.stringify(clean);
-  const ua=await wc.executeJavaScript('navigator.userAgent').catch(()=>'');
+  const ua=(await wc.executeJavaScript('navigator.userAgent').catch(()=>''))||profileMask(config.active||'').userAgent;
   let token='';
   try{
    token=await wc.executeJavaScript(`
@@ -3382,7 +3430,7 @@ async function command(action:unknown,value:unknown,farmToken?:object){
    const cookies=await ses.cookies.get({});
    const clean=facebookCookieExport(cookies);
    const cookieJson=JSON.stringify(clean);
-   const ua=await wc.executeJavaScript('navigator.userAgent').catch(()=>'');
+   const ua=(await wc.executeJavaScript('navigator.userAgent').catch(()=>''))||profileMask(config.active||'').userAgent;
    if(!sameProfile()||wc.isDestroyed())throw Error('inote: профиль или вкладка переключены. Заметка не создана.');
    const text=['TOKEN',token,'USER-AGENT',ua,'COOKIES',cookieJson].join('\n');
    const noteUrl=await inoteCreate(text,controller.signal);
@@ -3418,7 +3466,7 @@ async function command(action:unknown,value:unknown,farmToken?:object){
    const cookies=await ses.cookies.get({});
    const clean=facebookCookieExport(cookies);
    const cookieJson=JSON.stringify(clean);
-   const ua=await wc.executeJavaScript('navigator.userAgent').catch(()=>'');
+   const ua=(await wc.executeJavaScript('navigator.userAgent').catch(()=>''))||profileMask(config.active||'').userAgent;
    if(!sameProfile()||wc.isDestroyed())throw Error('rentry: профиль или вкладка переключены. Заметка не создана.');
    const text=['TOKEN',token,'USER-AGENT',ua,'COOKIES',cookieJson].join('\n');
    const noteUrl=await rentryCreateViaBrowser(profileId,text,controller.signal);
@@ -3460,7 +3508,7 @@ async function command(action:unknown,value:unknown,farmToken?:object){
   const ses=session.fromPartition('persist:profile-'+config.active,{cache:false});
   const cookies=await ses.cookies.get({domain:'.facebook.com'});
   const cookieStr=cookies.map(c=>`${c.name}=${c.value}`).join('; ');
-  const ua=await wc.executeJavaScript('navigator.userAgent').catch(()=>'');
+  const ua=(await wc.executeJavaScript('navigator.userAgent').catch(()=>''))||profileMask(config.active||'').userAgent;
   let token='';
   try{
    token=await wc.executeJavaScript(`
@@ -3690,6 +3738,7 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
   });
   if(!loaded){app.quit();return;}
   config={...loaded.config,sleepEnabled:true,sleepMinutes:5}; // Fixed 5-minute sleep for every inactive profile.
+  for(const p of config.profiles){p.fingerprint=browserMask(p);p.useFingerprint=true;}
   loadFarmHistories();
   loadFarmLastRun();
   if(!farmWorkerBootstrap)loadFarmCookieLedger();

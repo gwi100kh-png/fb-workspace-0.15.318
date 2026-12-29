@@ -3,31 +3,35 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
 import {createWorkLimiter} from '../src/session-work.mjs';
+import {browserMask,clientHintHeaders} from '../src/fingerprint.mjs';
 
-test('prepareSession retries a failed session and leaves browser headers and APIs alone',async()=>{
+test('prepareSession retries a failed session and then applies the saved browser mask',async()=>{
  const source=readFileSync(new URL('../src/main.ts',import.meta.url),'utf8');
  const code=source.slice(source.indexOf('function prepareSession('),source.indexOf('async function changeProfile('));
- const ready=new Map(),blocked=new Set(),errors=new Map(),unexpected=[];
+ const ready=new Map(),blocked=new Set(),errors=new Map(),agents=[],policies=[],hooks=[];
  let attempts=0,permissions=0;
  const ses={
   webRequest:{
    onBeforeRequest(){},
-   onBeforeSendHeaders(){unexpected.push('headers');}
+   onBeforeSendHeaders(fn){hooks.push(fn);}
   },
   closeAllConnections:async()=>{},clearAuthCache:async()=>{},setProxy:async()=>{},
-  setUserAgent(){unexpected.push('UA');},
-  setWebRTCIPHandlingPolicy(){unexpected.push('RTC');},
-  registerPreloadScript(){unexpected.push('preload');}
+  setUserAgent(ua){agents.push(ua);},
+  setWebRTCIPHandlingPolicy(policy){policies.push(policy);},
+  registerPreloadScript(){throw Error('unexpected preload registration');}
  };
- const profile={id:'p',useFingerprint:true,fingerprint:{userAgent:'ignored-legacy-setting'}};
+ const profile={id:'p',useFingerprint:true,fingerprint:{preset:'macos-chrome-131',userAgent:'Mozilla/5.0 Test Mask',platform:'MacIntel',languages:['en-US','en'],timezone:'Europe/Warsaw',acceptLanguage:'en-US,en;q=0.9',secChUa:'"Chromium";v="131"',secChUaMobile:'?0',secChUaPlatform:'"macOS"',noiseSeed:'stable-seed'}};
  const scope={
   proxyReady:ready, session:{fromPartition:()=>ses}, blocked, tabs:new Map(), views:new Map(),
   isFacebookPost:()=>false, blockFastRequest:()=>false, config:{profiles:[profile]},
   farmWorkerBootstrap:null, sessionWork:createWorkLimiter(3),
   clearProfileResourceCache:async()=>{if(++attempts===1)throw Error('Transient failure');return [];},
   sessionKeeper:{start:async()=>{}}, socksBridges:{options:async()=>({})},
-  installPermissions(){permissions++;}, networkErrors:errors
+  installPermissions(){permissions++;}, networkErrors:errors,
+  browserMask, clientHintHeaders, profileMask:id=>browserMask(configProfile(id)),
+  isMobileContents:()=>false, IPHONE_UA:'iphone'
  };
+ function configProfile(id){return scope.config.profiles.find(p=>p.id===id);}
  const prepare=new Function(...Object.keys(scope),transformSync(code+';return prepareSession;',{loader:'ts'}).code)(...Object.values(scope));
  const first=prepare('p');
  assert.equal(prepare('p'),first);
@@ -41,5 +45,14 @@ test('prepareSession retries a failed session and leaves browser headers and API
  await prepare('p');
  assert.equal(attempts,2);
  assert.equal(permissions,1);
- assert.deepEqual(unexpected,[]);
+ assert.deepEqual(agents,['Mozilla/5.0 Test Mask']);
+ assert.deepEqual(policies,['disable_non_proxied_udp']);
+ assert.equal(hooks.length,1);
+ assert.equal(profile.fingerprint.noiseSeed,'stable-seed');
+ assert.equal(profile.useFingerprint,true);
+ const headers={};
+ hooks[0]({requestHeaders:headers,webContentsId:0},result=>{
+  assert.equal(result.requestHeaders['User-Agent'],'Mozilla/5.0 Test Mask');
+  assert.equal(result.requestHeaders['sec-ch-ua'],clientHintHeaders(profile.fingerprint)['sec-ch-ua']);
+ });
 });

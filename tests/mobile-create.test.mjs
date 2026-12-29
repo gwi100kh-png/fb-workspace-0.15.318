@@ -16,7 +16,7 @@ test('creation installs cookies before first mobile tab, for every account in a 
  await run('create',JSON.stringify({name:'Desktop',cookiesText:'cookies'}));
  assert.deepEqual(events,['cookies','save','mobile','save','cookies','save','mobile','save','cookies','save','desktop','save']);assert.equal(mobileTabs.size,2);assert.equal(config.profiles.length,3);
  for(const list of tabs.values())assert.equal(list[0].url,'https://m.facebook.com/');
- for(const row of config.profiles){assert.ok(!('useFingerprint' in row));assert.ok(!('fingerprint' in row));}
+ for(const row of config.profiles){assert.equal(row.useFingerprint,true);assert.equal(typeof row.fingerprint.userAgent,'string');assert.ok(row.fingerprint.noiseSeed);}
  await run('create',JSON.stringify({name:'Password only',mobileOnCreate:true,login:'example',password:'example'}));assert.deepEqual(events.slice(-2),['mobile','save']);assert.equal(config.profiles.at(-1).login,'example');
 });
 test('safe start skips background preparation and automatic profile opening',()=>{
