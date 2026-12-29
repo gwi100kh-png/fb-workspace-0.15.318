@@ -5,6 +5,20 @@ const id='12345678-1234-1234-1234-123456789abc';
 const cookie={domain:'.facebook.com',path:'/',name:'xs',value:'session',secure:true,httpOnly:true,session:true,sameSite:'no_restriction'};
 const profile={id,name:'FB 01',note:'note',group:'farm',proxyPresetId:id,proxy:{server:'http://localhost:8080',username:'user',passwordEncrypted:'b2xk'},tabs:[{id,url:'https://facebook.com/',title:'Facebook'}],selectedTab:id};
 const pack=entries=>JSON.stringify({format:'fb-workspace-profiles',version:1,profiles:entries});
+test('import keeps page names and profile details paired across a multi-profile export',()=>{
+ const details={name:'Проект 1',group:'Команда',note:'Тестовая заметка',geo:'PL',gender:'',
+  color:'green',createdAt:1700000000000,lastFanPageName:'Кафе «Łódź» 🌿'};
+ const second={...details,name:'Проект 2',lastFanPageName:'Другая страница'};
+ const rows=[details,second].map(data=>exportEntry(data,[],assert.fail));
+ const restored=parseTransfer(pack(rows),assert.fail);
+ assert.deepEqual(restored.map(({profile:{id,...fields}})=>fields),[details,second]);
+});
+test('older exports and invalid optional page names do not affect other profile fields',()=>{
+ const profiles=[{name:'Один'},{name:'Два',lastFanPageName:{title:'Invalid'}},{name:'Три',lastFanPageName:null}];
+ const restored=parseTransfer(pack(profiles.map(profile=>({profile,cookies:[]}))),assert.fail);
+ assert.deepEqual(restored.map(({profile})=>profile.name),['Один','Два','Три']);
+ for(const {profile} of restored)assert.equal(Object.hasOwn(profile,'lastFanPageName'),false);
+});
 test('portable round trip rekeys profiles/tabs and reencrypts proxy passwords',()=>{
  const before=structuredClone(profile);
  const entry=exportEntry(profile,[cookie],()=> 'proxy-password');

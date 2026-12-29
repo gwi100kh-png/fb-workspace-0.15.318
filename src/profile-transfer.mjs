@@ -31,6 +31,7 @@ export function parseTransfer(text,encrypt,existingCount=0){
   const source=entry.profile,p={};
   for(const key of ['name','geo','gender','note','group','color','login','password','accountData','createdAt'])if(source[key]!==undefined)p[key]=source[key];
   for(const key of ['login','password','accountData'])if(p[key]!==undefined&&(typeof p[key]!=='string'||p[key].length>1000000))throw failure();
+  if(typeof source.lastFanPageName==='string')p.lastFanPageName=source.lastFanPageName;
   p.id=randomUUID();
   if(source.proxy){
    const proxy=source.proxy;
