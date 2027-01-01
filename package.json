@@ -1,9 +1,9 @@
 {
   "name": "fb-workspace",
   "productName": "FB Workspace",
-  "version": "0.15.331",
+  "version": "0.15.332",
   "releaseDate": "2027-01-01",
-  "releaseNote": "Окно связки ключей больше не появляется. Первый запуск переносит пароли и входы, затем программа сама перезапускается.",
+  "releaseNote": "Программа сразу открывает окно и больше не спрашивает пароль связки ключей.",
   "description": "Local isolated browser profiles for macOS",
   "author": "FB Workspace",
   "private": true,

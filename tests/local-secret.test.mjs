@@ -39,9 +39,8 @@ test('local encryption round-trips and never needs the old keychain format',()=>
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
-test('the packaged app stops using the macOS keychain after the one-time move',()=>{
+test('the app never asks macOS for the keychain and never relaunches itself at startup',()=>{
  const main=readFileSync(new URL('../src/main.ts',import.meta.url),'utf8');
  assert.match(main,/use-mock-keychain/);
- assert.match(main,/leaveKeychain/);
- assert.match(main,/FBW_NO_KEYCHAIN/);
+ assert.doesNotMatch(main,/leaveKeychain|app\.relaunch\(/);
 });

@@ -18,6 +18,10 @@ export function configPrivacy(storage){
   return bytes.toString('base64');
  }
  function encode(config){
+  if(typeof config.retainedProtectedRows==='string'&&!config.profiles.some(profile=>privateKeys.some(key=>profile?.[key]))){
+   const {retainedProtectedRows,...rest}=config;
+   return {version:2,settings:{...rest,protectedProfiles:true},protectedRows:retainedProtectedRows};
+  }
   const confidential=[];
   const profiles=config.profiles.map(profile=>{
    const copy={...profile},values={};
@@ -47,9 +51,14 @@ export function configPrivacy(storage){
    if(file?.protectedRows!==undefined||file?.settings?.protectedProfiles)throw locked();
    return file;
   }
+  available();
+  let text;
+  try{text=storage.decryptString(Buffer.from(file.protectedRows,'base64'));}
+  catch{
+   if(!Array.isArray(file.settings?.profiles)||typeof file.protectedRows!=='string')throw locked();
+   return {...file.settings,protectedProfiles:true,retainedProtectedRows:file.protectedRows};
+  }
   try{
-   available();
-   const text=storage.decryptString(Buffer.from(file.protectedRows,'base64'));
    const fields=JSON.parse(text),map=new Map(fields);
    if(!Array.isArray(fields)||!fields.length||map.size!==fields.length||file.settings?.version!==1||!file.settings.protectedProfiles)throw locked();
    const profiles=file.settings.profiles.map(row=>{
