@@ -1,9 +1,9 @@
 {
   "name": "fb-workspace",
   "productName": "FB Workspace",
-  "version": "0.15.330",
+  "version": "0.15.331",
   "releaseDate": "2027-01-01",
-  "releaseNote": "При создании галочки «Мобильный» и «Маска» стоят в одну строку.",
+  "releaseNote": "Окно связки ключей больше не появляется. Первый запуск переносит пароли и входы, затем программа сама перезапускается.",
   "description": "Local isolated browser profiles for macOS",
   "author": "FB Workspace",
   "private": true,

@@ -45,6 +45,7 @@ import {classifyOutlookPage,outlookProbeScript,outlookSubmitScript,outlookTermsS
 import {smvGenerateScript,smvReadScript,smvCopyScript,smvInboxScript,smvCodeScript,microsoftRecoveryScript,microsoftCodeScript} from './outlook-recovery.mjs';
 import {loadProfiles,setProfileProtection} from './config-recovery.mjs';
 import {SessionKeeper} from './session-keeper.mjs';
+import {KEYCHAIN_FREE,keychainWorks,migrateStoredFiles,openLocalSecret,profileIdsFromConfig,wrappingStorage} from './local-secret.mjs';
 import {FarmCookieJournal,availableFarmCookieJournals,importFarmCookiesDetailed,verifyFarmCriticalCookies,criticalFarmCookie} from './farm-cookie-checkpoint.mjs';
 import {announceFarmExport,pendingFarmExport,acknowledgeFarmExport,awaitFarmExportAcknowledgement,farmExportAcknowledgement} from './farm-close-handoff.mjs';
 import {parseFacebookCookies,installCookiesInNewSession,mergeCookiesInSession,cookiesForNewProfile} from './cookie-import.mjs';
@@ -53,9 +54,9 @@ import {SetupRunner} from './setup-runner.mjs';
 import {geoDiagnosticsScript} from './geo-diagnostics.mjs';
 import {diagnosticsScript} from './name-diagnostics.mjs';
 import {nameFields,nameScript} from './name-change.mjs';
-import {app,BrowserWindow,WebContentsView,session,ipcMain,Menu,dialog,safeStorage,clipboard,net,shell,screen,Notification,powerMonitor} from 'electron';
+import {app,BrowserWindow,WebContentsView,session,ipcMain,Menu,dialog,safeStorage as keychainStorage,clipboard,net,shell,screen,Notification,powerMonitor} from 'electron';
 import type {WebContents,IpcMainInvokeEvent} from 'electron';
-import {readFileSync,writeFileSync,renameSync,mkdirSync,rmSync,statSync,existsSync,cpSync,readdirSync,copyFileSync} from 'node:fs';
+import {readFileSync,writeFileSync,renameSync,mkdirSync,rmSync,statSync,existsSync,cpSync,readdirSync,copyFileSync,chmodSync} from 'node:fs';
 import {request as httpsRequest} from 'node:https';
 import {join,basename,dirname} from 'node:path';
 import {spawn} from 'node:child_process';
@@ -95,6 +96,11 @@ if(farmWorkerBootstrap){
  app.setPath('userData',farmWorkerBootstrap.root);
 }
 const mainDataDirectory=app.getPath('userData');
+const keychainFreeMarker=join(mainDataDirectory,KEYCHAIN_FREE);
+const keychainFree=process.platform==='darwin'&&(process.env.FBW_NO_KEYCHAIN==='1'||existsSync(keychainFreeMarker));
+if(keychainFree)app.commandLine.appendSwitch('use-mock-keychain');
+const localSecret=process.platform==='darwin'?openLocalSecret(mainDataDirectory):null;
+const safeStorage=localSecret?wrappingStorage(localSecret,keychainStorage,{allowKeychain:!keychainFree}):keychainStorage;
 // Encrypted per-profile Processing archive. The coordinator and each worker
 // have their own file because their userData folders are independent.
 const farmHistoryPath=join(mainDataDirectory,'farm-profile-history.bin');
@@ -766,6 +772,8 @@ async function launchFarmWorkers(raw:any){
     const backup=join(mainDataDirectory,'session-backups',profileId+'.bin');
     if(existsSync(backup))cpSync(backup,join(root,'session-backups',profileId+'.bin'));
    }
+   const secretKey=join(mainDataDirectory,'local-secret.key');
+   if(existsSync(secretKey)){copyFileSync(secretKey,join(root,'local-secret.key'));try{chmodSync(join(root,'local-secret.key'),0o600);}catch{}}
    const profiles=config.profiles.filter(p=>chunk.includes(p.id)).map(p=>structuredClone(withoutBrowserOverrides(p)));
    const data={version:1,profiles,active:chunk[0],fast:config.fast,pageZoomMode:config.pageZoomMode,sleepEnabled:true,sleepMinutes:5,savedProxies:structuredClone(config.savedProxies||[])};
    safeFileWrite(join(root,'profiles.json'),privacy.encode(data));
@@ -3821,10 +3829,61 @@ function createWindow(){
   }
  }).catch(error=>{if(farmWorkerBootstrap)workerWriteStatus('error',String(error));});
 }
+async function exportProfileCookies(directory:string,ids:string[]){
+ if(!localSecret||!ids.length)return;
+ const profiles=[];
+ for(const id of ids){
+  const cookies=await session.fromPartition('persist:profile-'+id,{cache:false}).cookies.get({});
+  if(cookies.length)profiles.push({id,cookies});
+ }
+ if(!profiles.length)return;
+ writeFileSync(join(directory,'cookie-export.bin'),localSecret.encryptString(JSON.stringify({version:1,profiles})),{mode:0o600});
+}
+async function restoreExportedCookies(){
+ if(!localSecret)return;
+ const file=join(mainDataDirectory,'cookie-export.bin');
+ if(!existsSync(file))return;
+ const data=JSON.parse(localSecret.decryptString(readFileSync(file)));
+ if(data.version!==1||!Array.isArray(data.profiles))throw Error('Некорректный перенос cookies.');
+ for(const item of data.profiles){
+  if(!/^[a-f0-9-]{36}$/.test(item.id)||!Array.isArray(item.cookies))continue;
+  const jar=session.fromPartition('persist:profile-'+item.id,{cache:false});
+  for(const cookie of item.cookies){const details=cookieDetails(cookie);if(details)await jar.cookies.set(details).catch(()=>{});}
+  await jar.cookies.flushStore();
+ }
+ rmSync(file,{force:true});
+}
+async function leaveKeychain(){
+ if(!localSecret)return false;
+ const configFile=join(mainDataDirectory,'profiles.json');
+ const hasData=existsSync(configFile);
+ if(!keychainWorks(keychainStorage)){
+  if(hasData){
+   await dialog.showMessageBox({type:'warning',message:'Связка ключей не разрешила доступ',detail:'Когда macOS спросит, нажми «Разрешить». Это нужно один раз, чтобы забрать пароли и входы. После переноса это окно больше не появится.',buttons:['Понятно']});
+   return false;
+  }
+  writeFileSync(keychainFreeMarker,'1',{mode:0o600});
+  return true;
+ }
+ try{
+  migrateStoredFiles(mainDataDirectory,keychainStorage,localSecret);
+  const ids=existsSync(configFile)?profileIdsFromConfig(readFileSync(configFile,'utf8')):[];
+  await exportProfileCookies(mainDataDirectory,ids);
+  writeFileSync(keychainFreeMarker,'1',{mode:0o600});
+  return true;
+ }catch(error){
+  await dialog.showMessageBox({type:'warning',message:'Не удалось перенести данные из связки ключей',detail:error instanceof Error?error.message:'Попробуй ещё раз и разреши доступ.',buttons:['Понятно']});
+  return false;
+ }
+}
 let workerStartupFailed=false;
 if(!app.requestSingleInstanceLock()){app.quit();}else{
  app.on('second-instance',()=>{if(win){if(win.isMinimized())win.restore();win.focus();}});
  app.whenReady().then(async()=>{
+  if(process.platform==='darwin'&&!farmWorkerBootstrap&&!keychainFree){
+   if(await leaveKeychain()){app.relaunch();app.exit(0);return;}
+  }
+  if(process.platform==='darwin'&&!farmWorkerBootstrap&&keychainFree)await restoreExportedCookies();
   if(process.platform==='darwin')app.dock?.setIcon(join(__dirname,'icon.png'));
   await initializeCrmAccess(!!farmWorkerBootstrap,async()=>{await command('automations-stop-all',undefined);});
   configPath=join(app.getPath('userData'),'profiles.json');mkdirSync(app.getPath('userData'),{recursive:true});
