@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {migrateConfigText,migrateStoredFiles,openLocalSecret,wrappingStorage} from '../src/local-secret.mjs';
+import {hasLegacySecrets,migrateConfigText,migrateStoredFiles,openLocalSecret,wrappingStorage} from '../src/local-secret.mjs';
 
 test('local encryption round-trips and never needs the old keychain format',()=>{
  const dir=mkdtempSync(join(tmpdir(),'local-secret-'));
@@ -36,11 +36,26 @@ test('local encryption round-trips and never needs the old keychain format',()=>
   assert.equal(local.decryptString(Buffer.from(saved.settings.profiles[0].proxy.passwordEncrypted,'base64')),'secret');
   assert.equal(local.decryptString(readFileSync(join(dir,'farm-last-run.bin'))),'{"runId":"x"}');
   assert.equal(migrateConfigText(JSON.stringify(saved),keychain,local).includes(saved.protectedRows),true);
+  assert.equal(hasLegacySecrets(dir,local),false);
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
-
-test('the app never asks macOS for the keychain and never relaunches itself at startup',()=>{
+test('old passwords are detected on both Intel and Apple Silicon without an architecture branch',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'legacy-secret-'));
+ try{
+  const local=openLocalSecret(dir);
+  const keychain={encryptString:value=>Buffer.from('KC:'+value),decryptString:value=>Buffer.from(value).toString().slice(3)};
+  assert.equal(hasLegacySecrets(dir,local),false);
+  writeFileSync(join(dir,'profiles.json'),JSON.stringify({version:1,profiles:[],savedProxies:[{id:'p',name:'a',proxy:{server:'http://h:1',username:'u',passwordEncrypted:keychain.encryptString('pw').toString('base64')}}]}));
+  assert.equal(hasLegacySecrets(dir,local),true);
+  migrateStoredFiles(dir,keychain,local);
+  assert.equal(hasLegacySecrets(dir,local),false);
+  const source=readFileSync(new URL('../src/local-secret.mjs',import.meta.url),'utf8');
+  assert.doesNotMatch(source,/x64|arm64|process\.arch/);
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
+test('a Mac with old passwords asks once, then relaunches without the single-instance lock',()=>{
  const main=readFileSync(new URL('../src/main.ts',import.meta.url),'utf8');
  assert.match(main,/use-mock-keychain/);
- assert.doesNotMatch(main,/leaveKeychain|app\.relaunch\(/);
+ assert.match(main,/hasLegacySecrets/);
+ assert.match(main,/releaseSingleInstanceLock\(\);\n\s*app\.relaunch\(\)/);
 });

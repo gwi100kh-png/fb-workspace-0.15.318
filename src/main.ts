@@ -45,7 +45,7 @@ import {classifyOutlookPage,outlookProbeScript,outlookSubmitScript,outlookTermsS
 import {smvGenerateScript,smvReadScript,smvCopyScript,smvInboxScript,smvCodeScript,microsoftRecoveryScript,microsoftCodeScript} from './outlook-recovery.mjs';
 import {loadProfiles,setProfileProtection} from './config-recovery.mjs';
 import {SessionKeeper} from './session-keeper.mjs';
-import {openLocalSecret,wrappingStorage} from './local-secret.mjs';
+import {KEYCHAIN_FREE,hasLegacySecrets,keychainWorks,migrateStoredFiles,openLocalSecret,profileIdsFromConfig,wrappingStorage} from './local-secret.mjs';
 import {FarmCookieJournal,availableFarmCookieJournals,importFarmCookiesDetailed,verifyFarmCriticalCookies,criticalFarmCookie} from './farm-cookie-checkpoint.mjs';
 import {announceFarmExport,pendingFarmExport,acknowledgeFarmExport,awaitFarmExportAcknowledgement,farmExportAcknowledgement} from './farm-close-handoff.mjs';
 import {parseFacebookCookies,installCookiesInNewSession,mergeCookiesInSession,cookiesForNewProfile} from './cookie-import.mjs';
@@ -55,7 +55,6 @@ import {geoDiagnosticsScript} from './geo-diagnostics.mjs';
 import {diagnosticsScript} from './name-diagnostics.mjs';
 import {nameFields,nameScript} from './name-change.mjs';
 import {app,BrowserWindow,WebContentsView,session,ipcMain,Menu,dialog,safeStorage as keychainStorage,clipboard,net,shell,screen,Notification,powerMonitor} from 'electron';
-if(process.platform==='darwin')app.commandLine.appendSwitch('use-mock-keychain');
 import type {WebContents,IpcMainInvokeEvent} from 'electron';
 import {readFileSync,writeFileSync,renameSync,mkdirSync,rmSync,statSync,existsSync,cpSync,readdirSync,copyFileSync,chmodSync} from 'node:fs';
 import {request as httpsRequest} from 'node:https';
@@ -98,7 +97,10 @@ if(farmWorkerBootstrap){
 }
 const mainDataDirectory=app.getPath('userData');
 const localSecret=process.platform==='darwin'?openLocalSecret(mainDataDirectory):null;
-const safeStorage=localSecret?wrappingStorage(localSecret,keychainStorage,{allowKeychain:false}):keychainStorage;
+const keychainFreeMarker=join(mainDataDirectory,KEYCHAIN_FREE);
+const legacyKeychain=process.platform==='darwin'&&!!localSecret&&!existsSync(keychainFreeMarker)&&hasLegacySecrets(mainDataDirectory,localSecret);
+if(process.platform==='darwin'&&!legacyKeychain)app.commandLine.appendSwitch('use-mock-keychain');
+const safeStorage=localSecret?wrappingStorage(localSecret,keychainStorage,{allowKeychain:legacyKeychain}):keychainStorage;
 // Encrypted per-profile Processing archive. The coordinator and each worker
 // have their own file because their userData folders are independent.
 const farmHistoryPath=join(mainDataDirectory,'farm-profile-history.bin');
@@ -3836,10 +3838,62 @@ function createWindow(){
   }
  }).catch(error=>{if(farmWorkerBootstrap)workerWriteStatus('error',String(error));});
 }
+async function exportProfileCookies(directory:string,ids:string[]){
+ if(!localSecret||!ids.length)return;
+ const profiles=[];
+ for(const id of ids){
+  const cookies=await session.fromPartition('persist:profile-'+id,{cache:false}).cookies.get({});
+  if(cookies.length)profiles.push({id,cookies});
+ }
+ if(!profiles.length)return;
+ writeFileSync(join(directory,'cookie-export.bin'),localSecret.encryptString(JSON.stringify({version:1,profiles})),{mode:0o600});
+}
+async function restoreExportedCookies(){
+ if(!localSecret||legacyKeychain)return;
+ const file=join(mainDataDirectory,'cookie-export.bin');
+ if(!existsSync(file))return;
+ const data=JSON.parse(localSecret.decryptString(readFileSync(file)));
+ if(data.version!==1||!Array.isArray(data.profiles))return;
+ for(const item of data.profiles){
+  if(!/^[a-f0-9-]{36}$/.test(item.id)||!Array.isArray(item.cookies))continue;
+  const jar=session.fromPartition('persist:profile-'+item.id,{cache:false});
+  for(const cookie of item.cookies){const details=cookieDetails(cookie);if(details)await jar.cookies.set(details).catch(()=>{});}
+  await jar.cookies.flushStore();
+ }
+ rmSync(file,{force:true});
+}
+async function recoverLegacyKeychain(){
+ if(!legacyKeychain||!localSecret||farmWorkerBootstrap)return false;
+ const notice=new BrowserWindow({width:460,height:210,title:'FB Workspace',resizable:false,minimizable:false,fullscreenable:false,show:true,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}});
+ await notice.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent('<!doctype html><body style="margin:0;background:#101826;color:#e8eef8;font:15px -apple-system,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;text-align:center;padding:28px">Переносим пароли прокси и входы.<br>Если macOS спросит связку ключей, нажми «Разрешить» один раз.</body>'));
+ if(!keychainWorks(keychainStorage)){
+  notice.destroy();
+  await dialog.showMessageBox({type:'warning',message:'Связка ключей не разрешила доступ',detail:'Пароли прокси зашифрованы прежним ключом macOS. Это одинаково для Intel и M-чипа. Нажми «Разрешить», когда система спросит, и открой программу ещё раз.',buttons:['Понятно']});
+  return false;
+ }
+ try{
+  migrateStoredFiles(mainDataDirectory,keychainStorage,localSecret);
+  const configFile=join(mainDataDirectory,'profiles.json');
+  const ids=existsSync(configFile)?profileIdsFromConfig(readFileSync(configFile,'utf8')):[];
+  await exportProfileCookies(mainDataDirectory,ids).catch(()=>{});
+  writeFileSync(keychainFreeMarker,'1',{mode:0o600});
+  notice.destroy();
+  app.releaseSingleInstanceLock();
+  app.relaunch();
+  app.exit(0);
+  return true;
+ }catch(error){
+  notice.destroy();
+  await dialog.showMessageBox({type:'warning',message:'Не удалось перенести пароли',detail:error instanceof Error?error.message:'Попробуй ещё раз и разреши доступ к связке ключей.',buttons:['Понятно']});
+  return false;
+ }
+}
 let workerStartupFailed=false;
 if(!app.requestSingleInstanceLock()){app.quit();}else{
  app.on('second-instance',()=>{if(win){if(win.isMinimized())win.restore();win.focus();}});
  app.whenReady().then(async()=>{
+  if(await recoverLegacyKeychain())return;
+  if(process.platform==='darwin'&&!farmWorkerBootstrap)await restoreExportedCookies().catch(()=>{});
   if(process.platform==='darwin')app.dock?.setIcon(join(__dirname,'icon.png'));
   await initializeCrmAccess(!!farmWorkerBootstrap,async()=>{await command('automations-stop-all',undefined);});
   configPath=join(app.getPath('userData'),'profiles.json');mkdirSync(app.getPath('userData'),{recursive:true});

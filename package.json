@@ -1,9 +1,9 @@
 {
   "name": "fb-workspace",
   "productName": "FB Workspace",
-  "version": "0.15.336",
+  "version": "0.15.337",
   "releaseDate": "2027-01-01",
-  "releaseNote": "Исправлено пустое окно после кнопки копирования прокси.",
+  "releaseNote": "Intel и M-чип используют один код. Старые пароли прокси переносятся один раз из связки ключей.",
   "description": "Local isolated browser profiles for macOS",
   "author": "FB Workspace",
   "private": true,

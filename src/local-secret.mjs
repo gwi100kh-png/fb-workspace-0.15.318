@@ -101,6 +101,37 @@ export function migrateStoredFiles(directory,keychain,local){
   writeFileSync(temp,local.encryptString(plain),{mode:0o600});renameSync(temp,file);
  }
 }
+function secretFields(data, out){
+ const take=value=>{if(typeof value==='string'&&value)out.push(value);};
+ const visit=profile=>{if(!profile||typeof profile!=='object')return;take(profile.twoFactorSecretEncrypted);take(profile.proxy?.passwordEncrypted);};
+ take(data?.protectedRows);
+ for(const profile of data?.profiles||[])visit(profile);
+ for(const profile of data?.settings?.profiles||[])visit(profile);
+ for(const preset of data?.savedProxies||[])take(preset?.proxy?.passwordEncrypted);
+ for(const preset of data?.settings?.savedProxies||[])take(preset?.proxy?.passwordEncrypted);
+}
+export function hasLegacySecrets(directory, local){
+ const pending=file=>{
+  try{const buf=readFileSync(file);return buf.length>0&&!local.isLocal(buf);}catch{return false;}
+ };
+ const configPath=join(directory,'profiles.json');
+ if(existsSync(configPath)){
+  try{
+   const blobs=[];
+   secretFields(JSON.parse(readFileSync(configPath,'utf8')),blobs);
+   if(blobs.some(value=>{const buf=Buffer.from(value,'base64');return buf.length>0&&!local.isLocal(buf);}))return true;
+  }catch{return true;}
+ }
+ for(const name of ['farm-last-run.bin','farm-profile-history.bin','seed-cookies.bin']){
+  const file=join(directory,name);if(existsSync(file)&&pending(file))return true;
+ }
+ const backups=join(directory,'session-backups');
+ if(existsSync(backups)){
+  let entries=[];try{entries=readdirSync(backups);}catch{entries=[];}
+  if(entries.some(name=>name.endsWith('.bin')&&pending(join(backups,name))))return true;
+ }
+ return false;
+}
 export function profileIdsFromConfig(text){
  const data=JSON.parse(text);
  const rows=Array.isArray(data.profiles)?data.profiles:Array.isArray(data.settings?.profiles)?data.settings.profiles:[];
