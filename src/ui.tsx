@@ -83,6 +83,7 @@ function App(){
  useEffect(()=>{if(s)setURL(s.url);},[s?.url,s?.active]);
  useEffect(()=>{const last=s?.tabs.at(-1);const target=last?.id===s?.activeTab?'.tab-add':'.tab-active';tabStrip.current?.querySelector(target)?.scrollIntoView({block:'nearest',inline:'nearest'});},[s?.activeTab]);
  const [copiedProxy,setCopiedProxy]=useState('');
+ const [fillStatus,setFillStatus]=useState('');
  useEffect(()=>{setFillStatus('');},[s?.active,s?.activeTab]);
  const run=async(action:string,value?:string)=>{setError('');try{await window.workspace.command(action,value);return true;}catch(e){setError(String(e));return false;}};
  const selected=s?.profiles.find(p=>p.id===s.active);

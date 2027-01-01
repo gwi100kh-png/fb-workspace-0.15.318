@@ -1,9 +1,9 @@
 {
   "name": "fb-workspace",
   "productName": "FB Workspace",
-  "version": "0.15.335",
+  "version": "0.15.336",
   "releaseDate": "2027-01-01",
-  "releaseNote": "При создании профилей сверху списка стоят последние добавленные прокси.",
+  "releaseNote": "Исправлено пустое окно после кнопки копирования прокси.",
   "description": "Local isolated browser profiles for macOS",
   "author": "FB Workspace",
   "private": true,
