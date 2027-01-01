@@ -26,7 +26,7 @@ test('stored proxy display decrypts password without changing stored credentials
  const body=main.slice(main.indexOf('function proxyDisplayDetails'),main.indexOf('function state():State'));
  const display=new Function('safeStorage','Buffer','proxyCopyLine',transformSync(body,{loader:'ts'}).code+';return proxyDisplayDetails;')({decryptString:()=> 'password'},Buffer,proxyCopyLine);
  const item={name:'Test',proxy:{server:'socks5://host:1080',username:'user',passwordEncrypted:'cipher'}};
- assert.equal(display(item),'socks5://host:1080:user:password@Test');assert.equal(item.proxy.passwordEncrypted,'cipher');
+ assert.equal(display(item),'host:1080:user:password:socks5@Test');assert.equal(item.proxy.passwordEncrypted,'cipher');
 });
 test('refresh controls expose individual outcomes and disable duplicate checks',()=>{
  const state={savedProxies:[{id:'ok',name:'Good',server:'http://host:80',check:{status:'ok',ip:'203.0.113.7',country:'US',checkedAt:1234567890}},{id:'bad',name:'Bad',server:'http://host:81',check:{status:'error',message:'Нет соединения'}},{id:'busy',name:'Busy',server:'socks5://host:1080',check:{status:'checking',message:'В очереди на проверку'}}],profiles:[]};

@@ -1,9 +1,9 @@
 {
   "name": "fb-workspace",
   "productName": "FB Workspace",
-  "version": "0.15.333",
+  "version": "0.15.334",
   "releaseDate": "2027-01-01",
-  "releaseNote": "Рядом с проверкой прокси кнопка копирует адрес, порт, логин и пароль.",
+  "releaseNote": "Копирование прокси: ip:port:login:password@name, для SOCKS5 в конце :socks5.",
   "description": "Local isolated browser profiles for macOS",
   "author": "FB Workspace",
   "private": true,

@@ -17,10 +17,17 @@ export function parseProxy(input) {
 }
 export function proxyCopyLine(proxy, password='', name='') {
  if(!proxy||typeof proxy.server!=='string'||!proxy.server)throw Error('У профиля нет прокси.');
+ const u=new URL(proxy.server);
+ const host=u.hostname.includes(':')?'['+u.hostname+']':u.hostname;
+ const port=u.port||(u.protocol==='https:'?'443':u.protocol==='socks5:'?'1080':'80');
  const username=typeof proxy.username==='string'?proxy.username:'';
  const secret=typeof password==='string'?password:'';
  const label=typeof name==='string'?name.trim():'';
- return proxy.server+(username||secret?':'+username+':'+secret:'')+(label?'@'+label:'');
+ const suffix=u.protocol==='socks5:'?':socks5':u.protocol==='https:'?':https':'';
+ const named=label?'@'+label:'';
+ if(!username&&!secret&&!suffix)return host+':'+port+named;
+ if(!username&&!secret)return host+':'+port+suffix+named;
+ return host+':'+port+':'+username+':'+secret+suffix+named;
 }
 export function proxyOptions(proxy) {
  return proxy ? {mode:'fixed_servers',proxyRules:proxy.server,proxyBypassRules:'<-loopback>'} : {mode:'direct'};
@@ -31,18 +38,28 @@ export function proxyAuthMatches(proxy, auth) {
  return u.hostname.toLowerCase()===auth.host.toLowerCase() && Number(u.port||(u.protocol==='https:'?443:u.protocol==='socks5:'?1080:80))===auth.port;
 }
 
-// In host:port:login:password@name, @ separates the saved proxy name.
+// HTTP is ip:port:login:password@name. SOCKS5 adds :socks5 before @.
 /** @returns {{server:string,username:string,password:string,name?:string}|undefined} */
 export function parseProxyLine(line) {
  if(typeof line!=='string'||line.length>4096)throw Error('Вставь одну строку прокси.');
  const text=line.trim();if(!text)return undefined;
  if(/[\r\n]/.test(text))throw Error('Вставь только один прокси.');
+ const markedOnly=text.match(/^(\[[0-9a-f:.]+\]|[a-z0-9.-]+):(\d+):(socks5|https)(?:@(.+))?$/i);
+ if(markedOnly){
+  const [,host,port,scheme,rawName]=markedOnly;
+  const name=rawName?.trim();
+  if(name!==undefined&&(!name||name.length>60))throw Error('После @ укажи имя прокси: от 1 до 60 символов.');
+  const parsed=parseProxy({server:scheme.toLowerCase()+'://'+host+':'+port,username:'',password:''});
+  return name===undefined?parsed:{...parsed,name};
+ }
  const match=text.match(/^(?:(https?|socks5):\/\/)?(\[[0-9a-f:.]+\]|[a-z0-9.-]+):(\d+):([^:]+):(.*)$/i);
  if(match){
-  const [,scheme,host,port,username,tail]=match;
+  let [,scheme,host,port,username,tail]=match;
   const separator=tail.indexOf('@');
-  const password=separator<0?tail:tail.slice(0,separator);
+  let password=separator<0?tail:tail.slice(0,separator);
   const name=separator<0?undefined:tail.slice(separator+1).trim();
+  const marked=!scheme&&password.match(/:(socks5|https)$/i);
+  if(marked){scheme=marked[1].toLowerCase();password=password.slice(0,-marked[0].length);}
   if(name!==undefined&&(!name||name.length>60))throw Error('После @ укажи имя прокси: от 1 до 60 символов.');
   const parsed=parseProxy({server:(scheme||'http')+'://'+host+':'+port,username,password});
   return name===undefined?parsed:{...parsed,name};

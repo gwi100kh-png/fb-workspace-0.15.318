@@ -17,9 +17,13 @@ test('proxy parsing, URL credentials, protocols, validation and no direct fallba
 
 test('vendor @ suffix is proxy name, never part of password',()=>{
  const expected={server:'http://203.0.113.7:6000',username:'test-user',password:'test-password',name:'proxy-us-13'};
- assert.equal(proxyCopyLine({server:'http://203.0.113.7:6000',username:'test-user'},'test-password','proxy-us-13'),'http://203.0.113.7:6000:test-user:test-password@proxy-us-13');
- assert.equal(proxyCopyLine({server:'socks5://host:1080',username:'user'},'password','Test'),'socks5://host:1080:user:password@Test');
- assert.equal(proxyCopyLine({server:'http://203.0.113.7:80',username:''},'',''),'http://203.0.113.7:80');
+ assert.equal(proxyCopyLine({server:'http://203.0.113.7:6000',username:'test-user'},'test-password','proxy-us-13'),'203.0.113.7:6000:test-user:test-password@proxy-us-13');
+ assert.equal(proxyCopyLine({server:'socks5://host:1080',username:'user'},'password','Test'),'host:1080:user:password:socks5@Test');
+ assert.equal(proxyCopyLine({server:'https://host:443',username:'user'},'password','Secure'),'host:443:user:password:https@Secure');
+ assert.equal(proxyCopyLine({server:'http://203.0.113.7:80',username:''},'',''),'203.0.113.7:80');
+ assert.equal(proxyCopyLine({server:'socks5://203.0.113.7:1080',username:'user'},'pass','Name'),'203.0.113.7:1080:user:pass:socks5@Name');
+ assert.deepEqual(parseProxyLine(proxyCopyLine({server:'socks5://203.0.113.7:1080',username:'user'},'pass','Name')),{server:'socks5://203.0.113.7:1080',username:'user',password:'pass',name:'Name'});
+ assert.deepEqual(parseProxyLine(proxyCopyLine({server:'https://203.0.113.7:443',username:'user'},'pass','Secure')),{server:'https://203.0.113.7:443',username:'user',password:'pass',name:'Secure'});
  assert.deepEqual(parseProxyLine('203.0.113.7:6000:test-user:test-password@proxy-us-13'),expected);
  assert.deepEqual(parseProxyLine('http://203.0.113.7:6000:test-user:test-password@proxy-us-13'),expected);
  assert.equal(parseProxyLine('203.0.113.7:6000:test-user:test-password').password,'test-password');
