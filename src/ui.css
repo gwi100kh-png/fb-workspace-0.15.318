@@ -365,6 +365,8 @@ aside .editor input:not([type=checkbox]),aside .editor select{height:29px;margin
 aside .editor textarea{margin-top:4px;padding:5px 8px;border-radius:7px;line-height:16px;resize:vertical}
 aside .editor #note{height:28px;min-height:28px;max-height:100px}
 aside .editor #cookiesImport{min-height:44px;font-size:11px;overflow:auto}
+aside .editor .editor-checks{display:flex;gap:8px;margin:8px 0 3px}
+aside .editor .editor-checks .editor-check{flex:1 1 0;margin:0;min-width:0;white-space:nowrap}
 aside .editor .editor-check{display:flex;align-items:center;gap:7px;margin:10px 0 3px;cursor:pointer;color:#d8e3f5;font-size:11px;line-height:16px}
 aside .editor .editor-check input[type=checkbox]{width:14px;height:14px;min-width:14px;flex:0 0 14px;padding:0;margin:0;accent-color:#6da7f7}
 aside .editor .editor-check span{min-width:0}

@@ -1,9 +1,9 @@
 {
   "name": "fb-workspace",
   "productName": "FB Workspace",
-  "version": "0.15.329",
+  "version": "0.15.330",
   "releaseDate": "2027-01-01",
-  "releaseNote": "Кнопка маски рядом с телефоном и галочка «Открыть в маске». У профиля одна маска, её можно выключить.",
+  "releaseNote": "При создании галочки «Мобильный» и «Маска» стоят в одну строку.",
   "description": "Local isolated browser profiles for macOS",
   "author": "FB Workspace",
   "private": true,
