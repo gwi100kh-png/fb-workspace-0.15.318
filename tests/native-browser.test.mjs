@@ -283,10 +283,10 @@ test('failed or redirected switch restores the desktop button and does not retry
 });
 
 test('only an imported device copy is replayed, with no invented canvas mask',()=>{
- assert.match(main,/copiedDevice/);
- assert.match(main,/probeThisMac/);
- assert.match(main,/captureDevice/);
- assert.doesNotMatch(main,/browserMask|canvasWebglNoiseScript|profileMask/);
+ assert.match(main,/activeMask/);
+ assert.match(main,/mask-toggle/);
+ assert.match(main,/chosenMask/);
+ assert.doesNotMatch(main,/for \(const p of config\.profiles\)\{p\.fingerprint=browserMask/);
  assert.doesNotMatch(main,/userAgentFallback|enableDeviceEmulation|injectIphone/);
  assert.doesNotMatch(read('ui.tsx'),/fpPreset|Маска браузера/i);
 });

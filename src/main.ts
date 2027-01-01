@@ -69,7 +69,8 @@ import {facebookLoginProbeScript,facebookLoginClickScript,facebookLoginChooseApp
 import {mobileLoginProbeScript,mobileLoginClickScript,mobileLoginFillScript,mobileLoginPointScript,mobileLoginBoxesScript} from './mobile-login-flow.mjs';
 import {parseLinkList,addressURL,webURL,validConfig,profileFields,withoutBrowserOverrides,MAX_PROFILES} from './policy.mjs';
 import {navigableURL,pageContextItems,translatePageURL,translateTextURL,uniqueDownloadPath,viewSourceURL} from './page-actions.mjs';
-import {captureDevice,clientHintHeaders,DEVICE_PROBE_SCRIPT,deviceCopyScript} from './fingerprint.mjs';
+import {captureDevice,chosenMask,clientHintHeaders,DEVICE_PROBE_SCRIPT,deviceCopyScript,navigatorSpoofScript} from './fingerprint.mjs';
+import {canvasWebglNoiseScript} from './canvas-noise.mjs';
 import {parseProxy,parseProxyLine,proxyOptions,proxyAuthMatches} from './proxy.mjs';
 import type {Profile,State,ProxySettings,ProxyCheck,Fingerprint} from './types';
 import {blockFastRequest,isFacebookPost,FAST_CSS,FAST_MEDIA_SCRIPT} from './fast.mjs';
@@ -872,6 +873,14 @@ function copiedDevice(profileId:string):Fingerprint|null{
  if(!profile?.useFingerprint||!fp||fp.captured!==true||!fp.userAgent||!fp.platform)return null;
  return fp;
 }
+function activeMask(profileId:string):Fingerprint|null{
+ const copied=copiedDevice(profileId);
+ if(copied)return copied;
+ const profile=config.profiles.find(p=>p.id===profileId);
+ const fp=profile?.fingerprint;
+ if(!profile?.useFingerprint||!fp||fp.chosen!==true||!fp.userAgent||!fp.platform)return null;
+ return fp;
+}
 function applyMobileUserAgent(wc: Electron.WebContents, mobile: boolean, profileId?: string) {
   if (wc.isDestroyed()) return;
   if (mobile) { wc.setUserAgent(IPHONE_UA); return; }
@@ -884,8 +893,10 @@ function isMobileContents(webContentsId?:number){
  return false;
 }
 function pageMaskScript(profileId:string){
- const fp=copiedDevice(profileId);
- return fp?deviceCopyScript(fp):'';
+ const fp=activeMask(profileId);
+ if(!fp)return '';
+ if(fp.captured===true)return deviceCopyScript(fp);
+ return navigatorSpoofScript(fp)+'\n'+canvasWebglNoiseScript(fp.platform||'MacIntel',fp.noiseSeed||profileId);
 }
 function noisePreloadPath(profileId:string){
  const script=pageMaskScript(profileId);
@@ -1094,6 +1105,15 @@ function installProfileDownloads(ses:Electron.Session){
   });
  });
 }
+const nativeSessionUA=new WeakMap<Electron.Session,string>();
+const maskHeaderSessions=new WeakSet<Electron.Session>();
+function rememberNativeUserAgent(ses:Electron.Session){
+ const saved=nativeSessionUA.get(ses);
+ if(saved)return saved;
+ const ua=ses.getUserAgent();
+ nativeSessionUA.set(ses,ua);
+ return ua;
+}
 function prepareSession(id:string){
  let ready=proxyReady.get(id);if(ready)return ready;
  const ses=session.fromPartition('persist:profile-'+id,{cache:false});
@@ -1117,25 +1137,25 @@ function prepareSession(id:string){
    const socksPassword=proxy?.server.startsWith('socks5://')&&proxy.passwordEncrypted?safeStorage.decryptString(Buffer.from(proxy.passwordEncrypted,'base64')):'';
    await ses.setProxy(await socksBridges.options(id,proxy,socksPassword) as Electron.ProxyConfig);
 
-   const fp=copiedDevice(id);
-   if(fp){
-    const ua=fp.userAgent;
-    ses.setUserAgent(ua);
-    const hintHeaders=clientHintHeaders(fp);
+   const fp=activeMask(id);
+   ses.setUserAgent(fp?.userAgent||rememberNativeUserAgent(ses));
+   if(!maskHeaderSessions.has(ses)){
+    maskHeaderSessions.add(ses);
     ses.webRequest.onBeforeSendHeaders((details,callback)=>{
      const headers={...details.requestHeaders};
+     const live=activeMask(id);
      if(isMobileContents(details.webContentsId)){
       headers['User-Agent']=IPHONE_UA;
       headers['sec-ch-ua-mobile']='?1';
       headers['sec-ch-ua-platform']='"iOS"';
-     }else{
-      for(const [k,v] of Object.entries(hintHeaders))headers[k]=v;
-      headers['User-Agent']=ua;
+     }else if(live){
+      for(const [k,v] of Object.entries(clientHintHeaders(live)))headers[k]=v;
+      headers['User-Agent']=live.userAgent;
      }
      callback({requestHeaders:headers});
     });
-    try{ses.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');}catch{}
    }
+   try{ses.setWebRTCIPHandlingPolicy(fp?'disable_non_proxied_udp':'default');}catch{}
    installPermissions(ses);
 
    blocked.delete(id);networkErrors.delete(id);
@@ -2505,6 +2525,13 @@ async function toggleMobileView(){
   }
  }finally{switchingView.delete(wc);}
 }
+async function toggleProfileMask(){
+ const profile=config.profiles.find(p=>p.id===config.active);
+ if(!profile)throw Error('Выбери профиль.');
+ const enabling=!profile.useFingerprint;
+ const fingerprint=enabling?(profile.fingerprint?.captured===true?profile.fingerprint:chosenMask(profile)):profile.fingerprint;
+ await changeProfile(profile,{fingerprint,useFingerprint:enabling},profile.proxy);
+}
 function selectTab(id:string){
  if(deleting||!config.active)return;
  const tab=tabs.get(config.active)?.find(t=>t.id===id);if(!tab)return;
@@ -2646,7 +2673,8 @@ async function transferProfiles(action:string,text:string){
    for(const p of selected){
     const ses=session.fromPartition('persist:profile-'+p.id,{cache:false});
     await sessionKeeper.start(p.id,ses);await sessionKeeper.flush(p.id);
-    const device=p.useFingerprint&&p.fingerprint?.captured?p.fingerprint:(hostDevice||(hostDevice=await probeThisMac()));
+    const ownsMask=p.fingerprint?.chosen===true||(p.useFingerprint&&p.fingerprint?.captured===true);
+    const device=ownsMask?(p.fingerprint?.captured?p.fingerprint:null):(hostDevice||(hostDevice=await probeThisMac()));
     entries.push(exportEntry(p,await ses.cookies.get({}),(v:string)=>safeStorage.decryptString(Buffer.from(v,'base64')),device));
    }
    const output=JSON.stringify({format:'fb-workspace-profiles',version:1,profiles:entries});
@@ -3395,6 +3423,7 @@ async function command(action:unknown,value:unknown,farmToken?:object){
   // A rejected write is not a successful creation. Roll back the unsaved row
   // before returning to the form, otherwise retrying creates a duplicate.
   const stored:Profile={...p,proxyPresetId:plan.id};
+  if(data.maskOnCreate===true){stored.fingerprint=chosenMask(stored);stored.useFingerprint=true;}
   config.profiles.push(stored);
   try{save();}catch(error){config.profiles.pop();emit();throw error;}
   if(cookieIssue)creationWarnings.push({name:p.name,reason:cookieIssue});
@@ -3420,6 +3449,7 @@ async function command(action:unknown,value:unknown,farmToken?:object){
   const p=config.profiles.find(p=>p.id===config.active);if(p)p.name=text;save();emit();return;
  }
  if(action==='mobile-toggle')return toggleMobileView();
+ if(action==='mask-toggle')return toggleProfileMask();
  // Navigation recovery must never wait behind an in-flight automation or a
  // stalled session preparation promise. The existing profile session is reused.
  if(['reload','navigate','home','back','forward'].includes(action)){

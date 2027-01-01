@@ -27,6 +27,7 @@ export type Fingerprint = {
   pixelRatio?: number;
   webglVendor?: string;
   webglRenderer?: string;
+  chosen?: boolean;
 };
 
 export type Profile = {

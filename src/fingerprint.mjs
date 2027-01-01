@@ -369,8 +369,16 @@ function freshSeed() {
   return 'm' + Math.random().toString(36).slice(2) + Date.now().toString(36);
 }
 
-// One stable device identity. Reuse a saved mask; otherwise build it once.
-// noiseSeed, not the profile id, drives canvas/WebGL so import can issue a new id.
+// Reuse a mask this profile already has. Create one only if it has never had one.
+export function chosenMask(profile) {
+  const existing = profile && profile.fingerprint;
+  if (existing && validFingerprint(existing) && typeof existing.userAgent === 'string' && existing.userAgent && typeof existing.platform === 'string' && existing.platform) {
+    const noiseSeed = typeof existing.noiseSeed === 'string' && existing.noiseSeed ? existing.noiseSeed : ((profile && profile.id) || freshSeed());
+    return { ...existing, noiseSeed, chosen: true };
+  }
+  return { ...browserMask(profile), chosen: true };
+}
+
 export function browserMask(profile) {
   const id = profile && typeof profile.id === 'string' ? profile.id : '';
   const existing = profile && profile.fingerprint;

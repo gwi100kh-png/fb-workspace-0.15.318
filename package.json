@@ -1,9 +1,9 @@
 {
   "name": "fb-workspace",
   "productName": "FB Workspace",
-  "version": "0.15.328",
+  "version": "0.15.329",
   "releaseDate": "2027-01-01",
-  "releaseNote": "Кнопка телефона возвращает обычный браузер и открывает www.facebook.com.",
+  "releaseNote": "Кнопка маски рядом с телефоном и галочка «Открыть в маске». У профиля одна маска, её можно выключить.",
   "description": "Local isolated browser profiles for macOS",
   "author": "FB Workspace",
   "private": true,

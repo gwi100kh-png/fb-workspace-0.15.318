@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {captureDevice,deviceCopyScript} from '../src/fingerprint.mjs';
+import {captureDevice,chosenMask,deviceCopyScript} from '../src/fingerprint.mjs';
 import {exportEntry,parseTransfer} from '../src/profile-transfer.mjs';
 
 const id='12345678-1234-1234-1234-123456789abc';
@@ -36,4 +36,15 @@ test('export copies this computer and import keeps that copy without inventing n
  const dropped=parseTransfer(JSON.stringify({format:'fb-workspace-profiles',version:1,profiles:[{profile:{id,name:'Old',fingerprint:oldMask,useFingerprint:true},cookies:[]}]}),()=>'')[0].profile;
  assert.equal(dropped.fingerprint,undefined);
  assert.equal(dropped.useFingerprint,undefined);
+ const profileWithMask={...profile,fingerprint:{...oldMask,chosen:true,noiseSeed:'keep-me'},useFingerprint:false};
+ const kept=exportEntry(profileWithMask,[],()=>'');
+ assert.equal(kept.profile.fingerprint.noiseSeed,'keep-me');
+ assert.equal(kept.profile.fingerprint.chosen,true);
+ assert.equal(kept.profile.useFingerprint,false);
+ const importedMask=parseTransfer(JSON.stringify({format:'fb-workspace-profiles',version:1,profiles:[kept]}),()=>'')[0].profile;
+ assert.equal(importedMask.fingerprint.noiseSeed,'keep-me');
+ assert.equal(importedMask.useFingerprint,false);
+ const again=chosenMask(importedMask);
+ assert.equal(again.noiseSeed,'keep-me');
+ assert.equal(again.userAgent,oldMask.userAgent);
 });

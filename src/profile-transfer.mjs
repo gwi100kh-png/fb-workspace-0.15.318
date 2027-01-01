@@ -18,9 +18,11 @@ export function cookieDetails(c){
 }
 export function exportEntry(profile,cookies,decrypt,device){
  const captured=device&&device.captured===true?device:(profile?.fingerprint?.captured===true?profile.fingerprint:null);
+ const chosen=!captured&&profile?.fingerprint?.chosen===true&&validFingerprint(profile.fingerprint)?profile.fingerprint:null;
  const p=structuredClone(withoutBrowserOverrides(profile));
  delete p.proxyPresetId;delete p.proxyCheck;
  if(captured){p.fingerprint=captured;p.useFingerprint=true;}
+ else if(chosen){p.fingerprint=chosen;p.useFingerprint=profile.useFingerprint===true;}
  else{delete p.fingerprint;delete p.useFingerprint;}
  if(p.proxy){p.proxy={server:p.proxy.server,username:p.proxy.username,password:p.proxy.passwordEncrypted?decrypt(p.proxy.passwordEncrypted):''};}
  cookies.forEach(cookieDetails); // Never silently drop unsupported cookies.
@@ -40,6 +42,10 @@ export function parseTransfer(text,encrypt,existingCount=0){
    if(!validFingerprint(source.fingerprint)||typeof source.fingerprint.userAgent!=='string'||typeof source.fingerprint.platform!=='string'||!source.fingerprint.platform)throw failure();
    p.fingerprint=source.fingerprint;
    p.useFingerprint=true;
+  }else if(source.fingerprint&&source.fingerprint.chosen===true){
+   if(!validFingerprint(source.fingerprint)||typeof source.fingerprint.userAgent!=='string'||typeof source.fingerprint.platform!=='string'||!source.fingerprint.platform)throw failure();
+   p.fingerprint=source.fingerprint;
+   p.useFingerprint=source.useFingerprint===true;
   }
   if(source.proxy){
    const proxy=source.proxy;

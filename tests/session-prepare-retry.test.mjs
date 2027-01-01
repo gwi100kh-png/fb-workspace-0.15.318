@@ -28,8 +28,9 @@ test('prepareSession retries a failed session and then applies the saved browser
   clearProfileResourceCache:async()=>{if(++attempts===1)throw Error('Transient failure');return [];},
   sessionKeeper:{start:async()=>{}}, socksBridges:{options:async()=>({})},
   installPermissions(){permissions++;}, networkErrors:errors,
-  clientHintHeaders, copiedDevice:id=>{const item=configProfile(id);return item?.useFingerprint&&item.fingerprint?.captured?item.fingerprint:null;},
-  isMobileContents:()=>false, IPHONE_UA:'iphone', installProfileDownloads(){}
+  clientHintHeaders, activeMask:id=>{const item=configProfile(id);return item?.useFingerprint&&item.fingerprint?item.fingerprint:null;},
+  isMobileContents:()=>false, IPHONE_UA:'iphone', installProfileDownloads(){},
+  rememberNativeUserAgent:()=>'Mozilla/5.0 Native', maskHeaderSessions:new WeakSet()
  };
  function configProfile(id){return scope.config.profiles.find(p=>p.id===id);}
  const prepare=new Function(...Object.keys(scope),transformSync(code+';return prepareSession;',{loader:'ts'}).code)(...Object.values(scope));

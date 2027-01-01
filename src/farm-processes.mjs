@@ -10,7 +10,7 @@ export const FARM_CONTROL_ACTIONS=new Set(['open','pause','resume','retry','retr
 // destructive profile operations guarded and never let a manual click change
 // the running queue itself. These rules apply equally to normal and worker UI.
 const FARM_ALWAYS_AVAILABLE=new Set(['ui-focus','ui-layout','switch','tab-select','navigate','home','back','forward','reload','fill-login','facebook-geo-diagnostics','facebook-name-diagnostics','facebook-geo-skip']);
-const FARM_HELP_PAGE_ACTIONS=new Set(['quick-open','tab-new','tab-restore','mobile-toggle','tab-pin','mail-open']);
+const FARM_HELP_PAGE_ACTIONS=new Set(['quick-open','tab-new','tab-restore','mobile-toggle','mask-toggle','tab-pin','mail-open']);
 export function farmAllowsPageAction(action,{running=false,kind='',paused=false,blocked=false,needsHelp=false}={}){
  if(!running)return true;
  if(kind==='loginfbmanualmobile'&&action==='fill-login')return false;
