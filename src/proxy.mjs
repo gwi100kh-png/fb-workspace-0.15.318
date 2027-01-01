@@ -15,6 +15,13 @@ export function parseProxy(input) {
   return {server:u.protocol+'//'+u.hostname+':'+port,username,password};
  }catch(e){throw Error('Формат прокси: http://host:port или socks5://user:password@host:port.');}
 }
+export function proxyCopyLine(proxy, password='', name='') {
+ if(!proxy||typeof proxy.server!=='string'||!proxy.server)throw Error('У профиля нет прокси.');
+ const username=typeof proxy.username==='string'?proxy.username:'';
+ const secret=typeof password==='string'?password:'';
+ const label=typeof name==='string'?name.trim():'';
+ return proxy.server+(username||secret?':'+username+':'+secret:'')+(label?'@'+label:'');
+}
 export function proxyOptions(proxy) {
  return proxy ? {mode:'fixed_servers',proxyRules:proxy.server,proxyBypassRules:'<-loopback>'} : {mode:'direct'};
 }

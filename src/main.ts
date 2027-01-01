@@ -73,7 +73,7 @@ import {parseLinkList,addressURL,webURL,validConfig,profileFields,withoutBrowser
 import {navigableURL,pageContextItems,translatePageURL,translateTextURL,uniqueDownloadPath,viewSourceURL} from './page-actions.mjs';
 import {captureDevice,chosenMask,clientHintHeaders,DEVICE_PROBE_SCRIPT,deviceCopyScript,navigatorSpoofScript} from './fingerprint.mjs';
 import {canvasWebglNoiseScript} from './canvas-noise.mjs';
-import {parseProxy,parseProxyLine,proxyOptions,proxyAuthMatches} from './proxy.mjs';
+import {parseProxy,parseProxyLine,proxyCopyLine,proxyOptions,proxyAuthMatches} from './proxy.mjs';
 import type {Profile,State,ProxySettings,ProxyCheck,Fingerprint} from './types';
 import {blockFastRequest,isFacebookPost,FAST_CSS,FAST_MEDIA_SCRIPT} from './fast.mjs';
 import {lookupExit} from './proxy-check';
@@ -1505,7 +1505,7 @@ function current(){return views.get(activeTab()||'')?.webContents;}
 function proxyDisplayDetails(p:{name:string;proxy:ProxySettings}):string {
  try{
   const password=p.proxy.passwordEncrypted?safeStorage.decryptString(Buffer.from(p.proxy.passwordEncrypted,'base64')):'';
-  return p.proxy.server+(p.proxy.username?':'+p.proxy.username+':'+password:'')+'@'+p.name;
+  return proxyCopyLine(p.proxy,password,p.name);
  }catch{return p.proxy.server+' · Не удалось расшифровать пароль';}
 }
 type TwoFaJob={profileId:string;tabId:string;running:boolean;phase:string;message:string;generation:number;queuePaused?:boolean};
@@ -3166,6 +3166,15 @@ async function command(action:unknown,value:unknown,farmToken?:object){
  if(action==='saved-proxy-check'){await checkSavedProxy(text);return;}
  if(action==='saved-proxies-check'){await Promise.all((config.savedProxies||[]).map(p=>checkSavedProxy(p.id)));return;}
  if(action==='proxy-check'){await checkProxy(text);return;}
+ if(action==='proxy-copy'){
+  const profile=config.profiles.find(p=>p.id===text);
+  if(!profile?.proxy)throw Error('У профиля нет прокси.');
+  let password='';
+  if(profile.proxy.passwordEncrypted){try{password=safeStorage.decryptString(Buffer.from(profile.proxy.passwordEncrypted,'base64'));}catch{throw Error('Не удалось расшифровать пароль прокси.');}}
+  const preset=(config.savedProxies||[]).find(item=>item.id===profile.proxyPresetId);
+  clipboard.writeText(proxyCopyLine(profile.proxy,password,preset?.name||''));
+  return;
+ }
  if(action==='tabs-open'||action==='tabs-open-all'){
   const data=JSON.parse(text);
   if(!config.active||data.profileId!==config.active)throw Error('Профиль изменился. Повтори открытие ссылок.');

@@ -1,9 +1,9 @@
 {
   "name": "fb-workspace",
   "productName": "FB Workspace",
-  "version": "0.15.332",
+  "version": "0.15.333",
   "releaseDate": "2027-01-01",
-  "releaseNote": "Программа сразу открывает окно и больше не спрашивает пароль связки ключей.",
+  "releaseNote": "Рядом с проверкой прокси кнопка копирует адрес, порт, логин и пароль.",
   "description": "Local isolated browser profiles for macOS",
   "author": "FB Workspace",
   "private": true,

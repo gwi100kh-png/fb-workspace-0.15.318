@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {parseProxy,parseProxyLine,proxyOptions,proxyAuthMatches} from '../src/proxy.mjs';
+import {parseProxy,parseProxyLine,proxyCopyLine,proxyOptions,proxyAuthMatches} from '../src/proxy.mjs';
 test('proxy parsing, URL credentials, protocols, validation and no direct fallback',()=>{
  assert.equal(parseProxy({server:''}),undefined);
  assert.deepEqual(parseProxy({server:'host.example:8080'}),{server:'http://host.example:8080',username:'',password:''});
@@ -17,6 +17,9 @@ test('proxy parsing, URL credentials, protocols, validation and no direct fallba
 
 test('vendor @ suffix is proxy name, never part of password',()=>{
  const expected={server:'http://203.0.113.7:6000',username:'test-user',password:'test-password',name:'proxy-us-13'};
+ assert.equal(proxyCopyLine({server:'http://203.0.113.7:6000',username:'test-user'},'test-password','proxy-us-13'),'http://203.0.113.7:6000:test-user:test-password@proxy-us-13');
+ assert.equal(proxyCopyLine({server:'socks5://host:1080',username:'user'},'password','Test'),'socks5://host:1080:user:password@Test');
+ assert.equal(proxyCopyLine({server:'http://203.0.113.7:80',username:''},'',''),'http://203.0.113.7:80');
  assert.deepEqual(parseProxyLine('203.0.113.7:6000:test-user:test-password@proxy-us-13'),expected);
  assert.deepEqual(parseProxyLine('http://203.0.113.7:6000:test-user:test-password@proxy-us-13'),expected);
  assert.equal(parseProxyLine('203.0.113.7:6000:test-user:test-password').password,'test-password');

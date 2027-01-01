@@ -297,7 +297,8 @@ header .tab-cleanup svg{width:19px;height:19px;flex:none}
 .proxy-indicator{min-width:0;gap:4px}
 .proxy-indicator .proxy-status{flex:0 1 auto;min-width:0}
 .proxy-indicator .profile-proxy-name{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#a9caff}
-.proxy-indicator button{flex-shrink:0}
+.proxy-indicator .proxy-actions{margin-left:auto;display:inline-flex;align-items:center;gap:1px;flex:0 0 auto}
+.proxy-indicator .proxy-actions button{margin-left:0}
 .setup-log{overflow-anchor:none;overscroll-behavior:contain}
 
 .proxy-bulk-actions{display:flex;gap:6px;align-items:center;justify-content:space-between;margin:8px 0;flex-wrap:wrap}

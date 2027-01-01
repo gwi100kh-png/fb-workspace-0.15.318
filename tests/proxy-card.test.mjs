@@ -6,6 +6,7 @@ import {createRequire} from 'node:module';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {parseHTML} from 'linkedom';
+import {proxyCopyLine} from '../src/proxy.mjs';
 const require=createRequire(import.meta.url);
 const source=readFileSync(new URL('../src/ProxyLibrary.tsx',import.meta.url),'utf8');
 const js=transformSync(source,{loader:'tsx',format:'cjs',jsx:'automatic'}).code;
@@ -23,7 +24,7 @@ test('proxy card shows full details, linked names and compact labelled trash act
 test('stored proxy display decrypts password without changing stored credentials',()=>{
  const main=readFileSync(new URL('../src/main.ts',import.meta.url),'utf8');
  const body=main.slice(main.indexOf('function proxyDisplayDetails'),main.indexOf('function state():State'));
- const display=new Function('safeStorage','Buffer',transformSync(body,{loader:'ts'}).code+';return proxyDisplayDetails;')({decryptString:()=> 'password'},Buffer);
+ const display=new Function('safeStorage','Buffer','proxyCopyLine',transformSync(body,{loader:'ts'}).code+';return proxyDisplayDetails;')({decryptString:()=> 'password'},Buffer,proxyCopyLine);
  const item={name:'Test',proxy:{server:'socks5://host:1080',username:'user',passwordEncrypted:'cipher'}};
  assert.equal(display(item),'socks5://host:1080:user:password@Test');assert.equal(item.proxy.passwordEncrypted,'cipher');
 });
