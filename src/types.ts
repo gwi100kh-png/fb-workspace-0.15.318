@@ -17,6 +17,16 @@ export type Fingerprint = {
   secChUaModel?: string;
   secChUaPlatformVersion?: string;
   noiseSeed?: string;
+  captured?: boolean;
+  hardwareConcurrency?: number;
+  deviceMemory?: number;
+  maxTouchPoints?: number;
+  screenWidth?: number;
+  screenHeight?: number;
+  colorDepth?: number;
+  pixelRatio?: number;
+  webglVendor?: string;
+  webglRenderer?: string;
 };
 
 export type Profile = {

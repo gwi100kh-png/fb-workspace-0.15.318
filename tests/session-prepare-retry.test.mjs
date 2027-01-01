@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
 import {createWorkLimiter} from '../src/session-work.mjs';
-import {browserMask,clientHintHeaders} from '../src/fingerprint.mjs';
+import {clientHintHeaders} from '../src/fingerprint.mjs';
 
 test('prepareSession retries a failed session and then applies the saved browser mask',async()=>{
  const source=readFileSync(new URL('../src/main.ts',import.meta.url),'utf8');
@@ -20,7 +20,7 @@ test('prepareSession retries a failed session and then applies the saved browser
   setWebRTCIPHandlingPolicy(policy){policies.push(policy);},
   registerPreloadScript(){throw Error('unexpected preload registration');}
  };
- const profile={id:'p',useFingerprint:true,fingerprint:{preset:'macos-chrome-131',userAgent:'Mozilla/5.0 Test Mask',platform:'MacIntel',languages:['en-US','en'],timezone:'Europe/Warsaw',acceptLanguage:'en-US,en;q=0.9',secChUa:'"Chromium";v="131"',secChUaMobile:'?0',secChUaPlatform:'"macOS"',noiseSeed:'stable-seed'}};
+ const profile={id:'p',useFingerprint:true,fingerprint:{captured:true,preset:'captured-device',userAgent:'Mozilla/5.0 Test Mask',platform:'MacIntel',languages:['en-US','en'],timezone:'Europe/Warsaw',acceptLanguage:'en-US,en;q=0.9',secChUa:'"Chromium";v="131"',secChUaMobile:'?0',secChUaPlatform:'"macOS"',webglRenderer:'Apple M1'}};
  const scope={
   proxyReady:ready, session:{fromPartition:()=>ses}, blocked, tabs:new Map(), views:new Map(),
   isFacebookPost:()=>false, blockFastRequest:()=>false, config:{profiles:[profile]},
@@ -28,7 +28,7 @@ test('prepareSession retries a failed session and then applies the saved browser
   clearProfileResourceCache:async()=>{if(++attempts===1)throw Error('Transient failure');return [];},
   sessionKeeper:{start:async()=>{}}, socksBridges:{options:async()=>({})},
   installPermissions(){permissions++;}, networkErrors:errors,
-  browserMask, clientHintHeaders, profileMask:id=>browserMask(configProfile(id)),
+  clientHintHeaders, copiedDevice:id=>{const item=configProfile(id);return item?.useFingerprint&&item.fingerprint?.captured?item.fingerprint:null;},
   isMobileContents:()=>false, IPHONE_UA:'iphone'
  };
  function configProfile(id){return scope.config.profiles.find(p=>p.id===id);}
@@ -48,7 +48,7 @@ test('prepareSession retries a failed session and then applies the saved browser
  assert.deepEqual(agents,['Mozilla/5.0 Test Mask']);
  assert.deepEqual(policies,['disable_non_proxied_udp']);
  assert.equal(hooks.length,1);
- assert.equal(profile.fingerprint.noiseSeed,'stable-seed');
+ assert.equal(profile.fingerprint.webglRenderer,'Apple M1');
  assert.equal(profile.useFingerprint,true);
  const headers={};
  hooks[0]({requestHeaders:headers,webContentsId:0},result=>{

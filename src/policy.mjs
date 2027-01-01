@@ -1,9 +1,7 @@
 import {parseProxy} from './proxy.mjs';
-import {browserMask} from './fingerprint.mjs';
 export const MAX_PROFILES=2000;
 
-// Drop editor-only leftovers. The saved browser mask stays on the profile so
-// export, farm workers and the importing Mac keep the same device.
+// Drop editor-only leftovers. A device copy saved by export stays on the profile.
 export function withoutBrowserOverrides(profile) {
   const {fingerprintPreset, fingerprintTimezone, fingerprintLanguages, fingerprintAcceptLanguage, ...rest} = profile;
   return rest;
@@ -28,8 +26,7 @@ export function profileFields(data) {
  if (!data || typeof data.name !== 'string' || !data.name.trim() || data.name.trim().length > 60 || typeof data.note !== 'string' || data.note.length > 1000 || typeof data.geo !== 'string' || !['','female','male'].includes(data.gender)) throw Error('Проверь название, гео, пол и заметку.');
  const geo=data.geo.trim().toUpperCase();
  if(geo && !/^[A-Z]{2}$/.test(geo)) throw Error('Гео: две латинские буквы, например AU.');
- const fingerprint=browserMask({id:typeof data.id==='string'?data.id:'',fingerprint:data.fingerprint});
- return {name:data.name.trim(),geo,gender:data.gender,note:data.note, group:typeof data.group==='string'?data.group.slice(0,40):'', fingerprint, useFingerprint:true};
+ return {name:data.name.trim(),geo,gender:data.gender,note:data.note, group:typeof data.group==='string'?data.group.slice(0,40):''};
 }
 export function profileSearchNames(query){
  if(!/[\r\n]/.test(query))return null;

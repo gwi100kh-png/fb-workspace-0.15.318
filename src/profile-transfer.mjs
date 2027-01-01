@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {validConfig,MAX_PROFILES,withoutBrowserOverrides} from './policy.mjs';
-import {browserMask,validFingerprint} from './fingerprint.mjs';
+import {validFingerprint} from './fingerprint.mjs';
 
 export const MAX_TRANSFER_BYTES=64*1024*1024;
 const failure=()=>Error('Некорректный файл переноса профилей.');
@@ -16,10 +16,12 @@ export function cookieDetails(c){
  if(!c.session&&c.expirationDate!==undefined)out.expirationDate=c.expirationDate;
  return out;
 }
-export function exportEntry(profile,cookies,decrypt){
- const mask=browserMask(profile);
- const p=structuredClone(withoutBrowserOverrides({...profile,fingerprint:mask,useFingerprint:true}));
+export function exportEntry(profile,cookies,decrypt,device){
+ const captured=device&&device.captured===true?device:(profile?.fingerprint?.captured===true?profile.fingerprint:null);
+ const p=structuredClone(withoutBrowserOverrides(profile));
  delete p.proxyPresetId;delete p.proxyCheck;
+ if(captured){p.fingerprint=captured;p.useFingerprint=true;}
+ else{delete p.fingerprint;delete p.useFingerprint;}
  if(p.proxy){p.proxy={server:p.proxy.server,username:p.proxy.username,password:p.proxy.passwordEncrypted?decrypt(p.proxy.passwordEncrypted):''};}
  cookies.forEach(cookieDetails); // Never silently drop unsupported cookies.
  return {profile:p,cookies};
@@ -34,15 +36,11 @@ export function parseTransfer(text,encrypt,existingCount=0){
   for(const key of ['name','geo','gender','note','group','color','login','password','accountData','createdAt'])if(source[key]!==undefined)p[key]=source[key];
   for(const key of ['login','password','accountData'])if(p[key]!==undefined&&(typeof p[key]!=='string'||p[key].length>1000000))throw failure();
   p.id=randomUUID();
-  if(source.fingerprint!==undefined){
+  if(source.fingerprint&&source.fingerprint.captured===true){
    if(!validFingerprint(source.fingerprint)||typeof source.fingerprint.userAgent!=='string'||typeof source.fingerprint.platform!=='string'||!source.fingerprint.platform)throw failure();
-   const noiseSeed=typeof source.fingerprint.noiseSeed==='string'&&source.fingerprint.noiseSeed?source.fingerprint.noiseSeed:(typeof source.id==='string'&&source.id?source.id:p.id);
-   p.fingerprint={...source.fingerprint,noiseSeed};
+   p.fingerprint=source.fingerprint;
+   p.useFingerprint=true;
   }
-  if(source.useFingerprint!==undefined){
-   if(typeof source.useFingerprint!=='boolean')throw failure();
-   p.useFingerprint=source.useFingerprint;
-  }else if(p.fingerprint)p.useFingerprint=true;
   if(source.proxy){
    const proxy=source.proxy;
    if(typeof proxy.password!=='string'||proxy.password.length>10000||proxy.passwordEncrypted!==undefined)throw failure();

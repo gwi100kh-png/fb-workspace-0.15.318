@@ -1,9 +1,9 @@
 {
   "name": "fb-workspace",
   "productName": "FB Workspace",
-  "version": "0.15.325",
-  "releaseDate": "2026-12-29",
-  "releaseNote": "Экспорт профиля сохраняет маску браузера. Импорт на другом Mac открывает тот же отпечаток: UA, заголовки, холст, видеокарта и устройства.",
+  "version": "0.15.326",
+  "releaseDate": "2027-01-01",
+  "releaseNote": "Обычные профили без маски. Экспорт копирует этот Mac, и только импортированный профиль открывается с этой копией.",
   "description": "Local isolated browser profiles for macOS",
   "author": "FB Workspace",
   "private": true,

@@ -380,3 +380,128 @@ export function browserMask(profile) {
   }
   return buildFingerprint(getDefaultPreset().id, { noiseSeed: id || freshSeed() });
 }
+
+function cleanText(value, max) {
+  return typeof value === 'string' && value.length > 0 && value.length <= max ? value : '';
+}
+function cleanNumber(value, min, max) {
+  const n = Number(value);
+  return Number.isFinite(n) && n >= min && n <= max ? Math.round(n * 100) / 100 : 0;
+}
+
+// Read the computer that is exporting. No invented GPU and no canvas noise.
+export function captureDevice(probe) {
+  const native = nativeChrome('MacIntel');
+  const source = probe && typeof probe === 'object' ? probe : {};
+  const languages = Array.isArray(source.languages)
+    ? source.languages.filter(item => typeof item === 'string' && item.length > 0 && item.length <= 20).slice(0, 8)
+    : [];
+  const usableLanguages = languages.length ? languages : ['en-US', 'en'];
+  let timezone = cleanText(source.timezone, 64);
+  if (!timezone) {
+    try { timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { timezone = 'UTC'; }
+  }
+  const acceptLanguage = cleanText(source.acceptLanguage, 120)
+    || usableLanguages.map((item, index) => index ? item + ';q=' + Math.max(0.1, 1 - index * 0.1).toFixed(1) : item).join(',');
+  return {
+    preset: 'captured-device',
+    captured: true,
+    userAgent: cleanText(source.userAgent, 500) || native.userAgent,
+    platform: cleanText(source.platform, 40) || 'MacIntel',
+    languages: usableLanguages,
+    timezone,
+    acceptLanguage,
+    secChUa: cleanText(source.secChUa, 300) || native.secChUa,
+    secChUaMobile: source.secChUaMobile === '?1' ? '?1' : '?0',
+    secChUaPlatform: cleanText(source.secChUaPlatform, 40) || native.secChUaPlatform,
+    secChUaFullVersionList: cleanText(source.secChUaFullVersionList, 400) || native.secChUaFullVersionList,
+    secChUaArch: cleanText(source.secChUaArch, 20) || native.secChUaArch,
+    secChUaBitness: cleanText(source.secChUaBitness, 10) || native.secChUaBitness,
+    secChUaModel: cleanText(source.secChUaModel, 40) || native.secChUaModel,
+    secChUaPlatformVersion: cleanText(source.secChUaPlatformVersion, 40) || native.secChUaPlatformVersion,
+    hardwareConcurrency: cleanNumber(source.hardwareConcurrency, 1, 128),
+    deviceMemory: cleanNumber(source.deviceMemory, 0.25, 128),
+    maxTouchPoints: cleanNumber(source.maxTouchPoints, 0, 16),
+    screenWidth: cleanNumber(source.screenWidth, 320, 10000),
+    screenHeight: cleanNumber(source.screenHeight, 240, 10000),
+    colorDepth: cleanNumber(source.colorDepth, 8, 48),
+    pixelRatio: cleanNumber(source.pixelRatio, 0.5, 8),
+    webglVendor: cleanText(source.webglVendor, 200),
+    webglRenderer: cleanText(source.webglRenderer, 300),
+  };
+}
+
+export const DEVICE_PROBE_SCRIPT = `(async()=>{
+  const out={userAgent:navigator.userAgent,platform:navigator.platform,languages:navigator.languages?[...navigator.languages]:[],timezone:'',hardwareConcurrency:navigator.hardwareConcurrency||0,deviceMemory:navigator.deviceMemory||0,maxTouchPoints:navigator.maxTouchPoints||0,screenWidth:screen.width||0,screenHeight:screen.height||0,colorDepth:screen.colorDepth||0,pixelRatio:window.devicePixelRatio||0,webglVendor:'',webglRenderer:''};
+  try{out.timezone=Intl.DateTimeFormat().resolvedOptions().timeZone||'';}catch(e){}
+  try{
+    const canvas=document.createElement('canvas');
+    const gl=canvas.getContext('webgl')||canvas.getContext('experimental-webgl');
+    const ext=gl&&gl.getExtension('WEBGL_debug_renderer_info');
+    if(ext){out.webglVendor=String(gl.getParameter(ext.UNMASKED_VENDOR_WEBGL)||'');out.webglRenderer=String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)||'');}
+  }catch(e){}
+  try{
+    const data=navigator.userAgentData;
+    if(data){
+      out.secChUaMobile=data.mobile?'?1':'?0';
+      if(data.platform)out.secChUaPlatform='"'+data.platform+'"';
+      if(Array.isArray(data.brands))out.secChUa=data.brands.map(item=>'"'+item.brand+'";v="'+item.version+'"').join(', ');
+      if(data.getHighEntropyValues){
+        const hints=await data.getHighEntropyValues(['architecture','bitness','model','platformVersion','fullVersionList']);
+        if(Array.isArray(hints.fullVersionList))out.secChUaFullVersionList=hints.fullVersionList.map(item=>'"'+item.brand+'";v="'+item.version+'"').join(', ');
+        if(hints.architecture)out.secChUaArch='"'+hints.architecture+'"';
+        if(hints.bitness)out.secChUaBitness='"'+hints.bitness+'"';
+        if(hints.model!==undefined)out.secChUaModel='"'+String(hints.model)+'"';
+        if(hints.platformVersion)out.secChUaPlatformVersion='"'+hints.platformVersion+'"';
+      }
+    }
+  }catch(e){}
+  return out;
+})()`;
+
+// Replay the exported computer. Labels only: no canvas, audio or GPU noise.
+export function deviceCopyScript(fp) {
+  if (!fp || fp.captured !== true || !fp.userAgent) return '';
+  const payload = {
+    userAgent: fp.userAgent,
+    platform: fp.platform || 'MacIntel',
+    languages: Array.isArray(fp.languages) ? fp.languages : ['en-US', 'en'],
+    timezone: fp.timezone || 'UTC',
+    hardwareConcurrency: fp.hardwareConcurrency || 0,
+    deviceMemory: fp.deviceMemory || 0,
+    maxTouchPoints: fp.maxTouchPoints || 0,
+    screenWidth: fp.screenWidth || 0,
+    screenHeight: fp.screenHeight || 0,
+    colorDepth: fp.colorDepth || 0,
+    pixelRatio: fp.pixelRatio || 0,
+    webglVendor: fp.webglVendor || '',
+    webglRenderer: fp.webglRenderer || '',
+  };
+  return `(function(){
+  try{
+    const fp=${JSON.stringify(payload)};
+    const define=(obj,prop,value)=>{try{Object.defineProperty(obj,prop,{get:()=>value,configurable:true});}catch(e){}};
+    if(fp.userAgent){define(Navigator.prototype,'userAgent',fp.userAgent);define(navigator,'userAgent',fp.userAgent);}
+    if(fp.platform){define(Navigator.prototype,'platform',fp.platform);define(navigator,'platform',fp.platform);}
+    define(Navigator.prototype,'languages',fp.languages);
+    define(Navigator.prototype,'language',fp.languages[0]||'en-US');
+    define(navigator,'languages',fp.languages);
+    define(navigator,'language',fp.languages[0]||'en-US');
+    if(fp.hardwareConcurrency){define(Navigator.prototype,'hardwareConcurrency',fp.hardwareConcurrency);define(navigator,'hardwareConcurrency',fp.hardwareConcurrency);}
+    if(fp.deviceMemory){define(Navigator.prototype,'deviceMemory',fp.deviceMemory);define(navigator,'deviceMemory',fp.deviceMemory);}
+    define(Navigator.prototype,'maxTouchPoints',fp.maxTouchPoints||0);
+    define(navigator,'maxTouchPoints',fp.maxTouchPoints||0);
+    if(fp.screenWidth){define(screen,'width',fp.screenWidth);define(screen,'availWidth',fp.screenWidth);}
+    if(fp.screenHeight){define(screen,'height',fp.screenHeight);define(screen,'availHeight',fp.screenHeight);}
+    if(fp.colorDepth){define(screen,'colorDepth',fp.colorDepth);define(screen,'pixelDepth',fp.colorDepth);}
+    if(fp.pixelRatio)define(window,'devicePixelRatio',fp.pixelRatio);
+    const orig=Intl.DateTimeFormat.prototype.resolvedOptions;
+    Intl.DateTimeFormat.prototype.resolvedOptions=function(){const opts=orig.call(this);try{opts.timeZone=fp.timezone;}catch(e){}return opts;};
+    if(fp.webglVendor||fp.webglRenderer){
+      const patch=proto=>{if(!proto||!proto.getParameter)return;const origGet=proto.getParameter;proto.getParameter=function(name){if(name===37445&&fp.webglVendor)return fp.webglVendor;if(name===37446&&fp.webglRenderer)return fp.webglRenderer;return origGet.apply(this,arguments);};};
+      if(typeof WebGLRenderingContext!=='undefined')patch(WebGLRenderingContext.prototype);
+      if(typeof WebGL2RenderingContext!=='undefined')patch(WebGL2RenderingContext.prototype);
+    }
+  }catch(e){}
+})();`;
+}
