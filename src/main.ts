@@ -68,6 +68,7 @@ import {parseFacebookData} from './facebook-data.mjs';
 import {facebookLoginProbeScript,facebookLoginClickScript,facebookLoginChooseAppScript,facebookLoginAppSelectedScript,facebookLoginAppPointScript,facebookLoginAppRowPointScript,facebookLoginContinuePointScript,facebookLoginAppDiagnosticScript,facebookLoginModalContinueClickScript,facebookLoginCodeScript} from './facebook-login-flow.mjs';
 import {mobileLoginProbeScript,mobileLoginClickScript,mobileLoginFillScript,mobileLoginPointScript,mobileLoginBoxesScript} from './mobile-login-flow.mjs';
 import {parseLinkList,addressURL,webURL,validConfig,profileFields,withoutBrowserOverrides,MAX_PROFILES} from './policy.mjs';
+import {navigableURL,pageContextItems,translatePageURL,translateTextURL,uniqueDownloadPath,viewSourceURL} from './page-actions.mjs';
 import {captureDevice,clientHintHeaders,DEVICE_PROBE_SCRIPT,deviceCopyScript} from './fingerprint.mjs';
 import {parseProxy,parseProxyLine,proxyOptions,proxyAuthMatches} from './proxy.mjs';
 import type {Profile,State,ProxySettings,ProxyCheck,Fingerprint} from './types';
@@ -1076,9 +1077,26 @@ function migrateProxyNames(){
  }
  config.savedProxies=list;
 }
+const downloadSessions=new WeakSet<Electron.Session>();
+function installProfileDownloads(ses:Electron.Session){
+ if(!ses||downloadSessions.has(ses))return;
+ downloadSessions.add(ses);
+ ses.on('will-download',(_event,item)=>{
+  const target=uniqueDownloadPath(app.getPath('downloads'),item.getFilename());
+  item.setSavePath(target);
+  const name=basename(target);
+  try{new Notification({title:'Скачивание',body:name}).show();}catch{}
+  item.on('done',(_e,state)=>{
+   if(!win||win.isDestroyed())return;
+   if(state==='completed')void dialog.showMessageBox(win,{type:'info',message:'Файл сохранён',detail:target,buttons:['Показать в папке','Закрыть'],defaultId:0,cancelId:1,noLink:true}).then(result=>{if(result.response===0)shell.showItemInFolder(target);});
+   else if(state==='interrupted')void dialog.showMessageBox(win,{type:'warning',message:'Загрузка прервана',detail:name,buttons:['Закрыть'],noLink:true});
+  });
+ });
+}
 function prepareSession(id:string){
  let ready=proxyReady.get(id);if(ready)return ready;
  const ses=session.fromPartition('persist:profile-'+id,{cache:false});
+ installProfileDownloads(ses);
  blocked.add(id);
  ses.webRequest.onBeforeRequest((details,callback)=>{
   const wc=details.webContents;
@@ -2330,6 +2348,37 @@ function layout(){
   if(editorOpen)v.setBounds({x:0,y:0,width:0,height:0});
  }
 }
+function savePageAs(wc:Electron.WebContents){
+ if(!win||win.isDestroyed()||wc.isDestroyed())return;
+ const title=(wc.getTitle()||'page').replace(/[/\\?%*:|"<>]/g,'').trim().slice(0,80)||'page';
+ void dialog.showSaveDialog(win,{title:'Сохранить страницу',defaultPath:join(app.getPath('downloads'),title+'.html'),filters:[{name:'HTML',extensions:['html']}]}).then(async picked=>{
+  if(picked.canceled||!picked.filePath||wc.isDestroyed())return;
+  try{await wc.savePage(picked.filePath,'HTMLComplete');}
+  catch{if(win&&!win.isDestroyed())void dialog.showMessageBox(win,{type:'warning',message:'Не удалось сохранить страницу.',buttons:['Закрыть'],noLink:true});}
+ });
+}
+function runPageAction(wc:Electron.WebContents,profileId:string,action:string,params:{selectionText?:string;linkURL?:string;srcURL?:string;x?:number;y?:number},page:string){
+ if(deleting||wc.isDestroyed())return;
+ if(action==='copy')wc.copy();
+ else if(action==='cut')wc.cut();
+ else if(action==='paste')wc.paste();
+ else if(action==='select-all')wc.selectAll();
+ else if(action==='translate'){const url=translateTextURL(params.selectionText||'');if(url)newTab(profileId,url,true);}
+ else if(action==='open-link'&&webURL(params.linkURL))newTab(profileId,params.linkURL||'',false);
+ else if(action==='copy-link'&&params.linkURL)clipboard.writeText(params.linkURL);
+ else if(action==='save-image'&&webURL(params.srcURL))wc.downloadURL(params.srcURL||'');
+ else if(action==='copy-image'&&params.srcURL)clipboard.writeText(params.srcURL);
+ else if(action==='open-image'&&webURL(params.srcURL))newTab(profileId,params.srcURL||'',true);
+ else if(action==='save-media'&&webURL(params.srcURL))wc.downloadURL(params.srcURL||'');
+ else if(action==='back'&&wc.navigationHistory.canGoBack())wc.navigationHistory.goBack();
+ else if(action==='forward'&&wc.navigationHistory.canGoForward())wc.navigationHistory.goForward();
+ else if(action==='reload')wc.reload();
+ else if(action==='save-page')savePageAs(wc);
+ else if(action==='copy-page'&&page)clipboard.writeText(page);
+ else if(action==='translate-page'){const url=translatePageURL(page);if(url)newTab(profileId,url,true);}
+ else if(action==='view-source'){const url=viewSourceURL(page);if(url)newTab(profileId,url,true);}
+ else if(action==='inspect')wc.inspectElement(params.x||0,params.y||0);
+}
 function secure(wc:WebContents,id:string){
  wc.on('did-navigate-in-page',()=>{if(config.fast)void wc.executeJavaScript('window.__fwFastRefresh?.()').catch(()=>{});});
  wc.on('dom-ready',()=>{
@@ -2344,7 +2393,7 @@ function secure(wc:WebContents,id:string){
   try{callback(proxy.username,proxy.passwordEncrypted?safeStorage.decryptString(Buffer.from(proxy.passwordEncrypted,'base64')):'');}
   catch{networkErrors.set(id,'Не удалось прочитать пароль прокси. Введи его заново в редакторе.');emit();callback();}
  });
- wc.on('will-navigate',(e,url)=>{if(!webURL(url))e.preventDefault();});
+ wc.on('will-navigate',(e,url)=>{if(!navigableURL(url))e.preventDefault();});
  wc.on('will-redirect',(e,url)=>{if(!webURL(url))e.preventDefault();});
  wc.setWindowOpenHandler(({url,disposition})=>{
   if(deleting)return {action:'deny'};
@@ -2353,7 +2402,13 @@ function secure(wc:WebContents,id:string){
   }
   const preload=noisePreloadPath(id);
   return webURL(url)?{action:'allow',overrideBrowserWindowOptions:{width:1000,height:760,webPreferences:{images:true,v8CacheOptions:'none',session:wc.session,nodeIntegration:false,contextIsolation:!preload,sandbox:true,webSecurity:true,...(preload?{preload}:{})}}}:{action:'deny'};});
- wc.on('context-menu',(_event,params)=>{if(webURL(params.linkURL)){Menu.buildFromTemplate([{label:'Открыть ссылку в новой вкладке',click:()=>{if(!deleting)newTab(id,params.linkURL,false);}}]).popup();}});
+ wc.on('context-menu',(_event,params)=>{
+  if(deleting||wc.isDestroyed())return;
+  const page=webURL(wc.getURL())||'';
+  const template=pageContextItems({selectionText:params.selectionText,linkURL:params.linkURL,srcURL:params.srcURL,mediaType:params.mediaType,pageURL:page,canBack:wc.navigationHistory.canGoBack(),canForward:wc.navigationHistory.canGoForward(),editFlags:params.editFlags}).map(item=>item.id==='sep'?{type:'separator' as const}:{label:item.label,enabled:item.enabled!==false,click:()=>runPageAction(wc,id,item.id,params,page)});
+  const host=BrowserWindow.fromWebContents(wc)||win;
+  if(template.length&&host)Menu.buildFromTemplate(template).popup({window:host});
+ });
  wc.on('did-create-window',popup=>{popups.set(popup,id);secure(popup.webContents,id);popup.on('closed',()=>popups.delete(popup));});
  wc.on('before-input-event',(e,input)=>{if(input.type!=='keyDown'||!(input.meta||input.control))return;const n=Number(input.key);if(n>=1&&n<=9&&config.profiles[n-1]){e.preventDefault();switchTo(config.profiles[n-1].id);}});
 }
