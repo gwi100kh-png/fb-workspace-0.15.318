@@ -1,7 +1,7 @@
 import {WorkTime} from './work-time.mjs';
 import {DesktopUpdates} from './desktop-updates.mjs';
 import {installApplicationMenu} from './application-menu';
-import {facebookHome,facebookViewURL} from './facebook-view.mjs';
+import {facebookHome,facebookViewURL,restoredUserAgent} from './facebook-view.mjs';
 import {desktopWorkerLaunch} from './desktop-worker-launch.mjs';
 import {initializeCrmAccess,assertCrmAccess,fetchDesktopUpdate,reportWorkTime} from './crm-auth';
 import {facebookCookieExport} from './facebook-cookie-export.mjs';
@@ -874,8 +874,9 @@ function copiedDevice(profileId:string):Fingerprint|null{
 }
 function applyMobileUserAgent(wc: Electron.WebContents, mobile: boolean, profileId?: string) {
   if (wc.isDestroyed()) return;
-  const desktop=profileId?copiedDevice(profileId)?.userAgent:undefined;
-  wc.setUserAgent(mobile ? IPHONE_UA : (desktop||wc.getUserAgent()));
+  if (mobile) { wc.setUserAgent(IPHONE_UA); return; }
+  const ua=restoredUserAgent(profileId?copiedDevice(profileId)?.userAgent:'', wc.session.getUserAgent());
+  if (ua) wc.setUserAgent(ua);
 }
 function isMobileContents(webContentsId?:number){
  if(!webContentsId)return false;

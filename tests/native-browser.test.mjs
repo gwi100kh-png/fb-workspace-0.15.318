@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {transformSync} from 'esbuild';
 import {MAX_PROFILES, addressURL, profileFields, validConfig, webURL, withoutBrowserOverrides} from '../src/policy.mjs';
-import {facebookHome,facebookPage,facebookViewURL} from '../src/facebook-view.mjs';
+import {facebookHome,facebookPage,facebookViewURL,restoredUserAgent} from '../src/facebook-view.mjs';
 import {loadProfiles} from '../src/config-recovery.mjs';
 import {configPrivacy} from '../src/config-privacy.mjs';
 import {ConfigWriter} from '../src/config-writer.mjs';
@@ -204,6 +204,17 @@ function phoneFixture(url=facebookHome(false),prepareSession=noop){
   section("if(action==='mobile-toggle')","const wc=current();if(!wc)")+"}",scope);
  return {command,loads,errors,a,b,tab,mobileTabs,switchTab:()=>{active='b';}};
 }
+
+test('leaving the phone view restores the desktop browser, never the iPhone that is already set',()=>{
+ const iphone='Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15';
+ const chrome='Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36';
+ assert.equal(restoredUserAgent('', chrome), chrome);
+ assert.equal(restoredUserAgent(iphone, chrome), chrome);
+ assert.equal(restoredUserAgent('Mozilla/5.0 Test Mask', iphone), 'Mozilla/5.0 Test Mask');
+ assert.equal(restoredUserAgent('', iphone), '');
+ assert.match(main,/restoredUserAgent\(/);
+ assert.doesNotMatch(main,/desktop\|\|wc\.getUserAgent\(\)/);
+});
 
 test('phone button switches hosts in the current tab and preserves path, query and hash',async()=>{
  const path='/groups/123/?q=a%26b&n=2#item';

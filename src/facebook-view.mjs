@@ -22,6 +22,12 @@ export function facebookViewURL(value, mobile) {
   return url.href;
 }
 
+export function restoredUserAgent(preferred, sessionUA) {
+  const usable = value => typeof value === 'string' && value.length >= 10 && !value.includes('iPhone');
+  if (usable(preferred)) return preferred;
+  return usable(sessionUA) ? sessionUA : '';
+}
+
 export function facebookHome(mobile) {
   return 'https://' + (mobile ? mobileHost : desktopHost) + '/';
 }

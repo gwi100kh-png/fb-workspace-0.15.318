@@ -1,9 +1,9 @@
 {
   "name": "fb-workspace",
   "productName": "FB Workspace",
-  "version": "0.15.327",
+  "version": "0.15.328",
   "releaseDate": "2027-01-01",
-  "releaseNote": "Правая кнопка: копировать, назад, перезагрузка, сохранить, перевод и код. Скачанный файл сохраняется в «Загрузки».",
+  "releaseNote": "Кнопка телефона возвращает обычный браузер и открывает www.facebook.com.",
   "description": "Local isolated browser profiles for macOS",
   "author": "FB Workspace",
   "private": true,
